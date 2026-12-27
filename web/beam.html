@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="ko"><meta charset="utf-8"><title>빔control 비추기</title><link rel="icon" href="data:,"><link rel="stylesheet" href="fonts/orbit/font.css">
-<style>body{margin:0;background:black;overflow:hidden}canvas{display:block;width:100vw;height:100vh}canvas[hidden]{display:none}button{position:absolute;left:50%;bottom:8vh;translate:-50%;font:1.6rem Orbit,sans-serif;word-spacing:-.28em;color:#33230d;background:#f6ddb0;border:0;border-radius:4px;padding:1rem 1.6rem;cursor:pointer}button:focus-visible{outline:3px solid #fff;outline-offset:3px}@media(display-mode:fullscreen){button{display:none}}:fullscreen button,.on:not(.near) button{display:none}.on:not(.near){cursor:none}</style>
+<style>body{margin:0;background:black;overflow:hidden}canvas{position:absolute}canvas[hidden]{display:none}button{position:absolute;z-index:1;left:50%;bottom:8vh;translate:-50%;font:1.6rem Orbit,sans-serif;word-spacing:-.28em;color:#33230d;background:#f6ddb0;border:0;border-radius:4px;padding:1rem 1.6rem;cursor:pointer}button:focus-visible{outline:3px solid #fff;outline-offset:3px}@media(display-mode:fullscreen){button{display:none}}:fullscreen button,.on:not(.near) button{display:none}.on:not(.near){cursor:none}</style>
 <button>이 창을 벽에 가득 채우기</button><canvas></canvas><canvas hidden></canvas>
 <script type="module">
 import {renderer} from './js/warp.js'
@@ -16,13 +16,24 @@ addEventListener('message',e=>{if(e.origin===location.origin&&e.data==='full') f
 // 비추는 동안 단추는 마우스를 움직일 때만 보인다.
 let idle
 addEventListener('pointermove',()=>{document.body.classList.add('near');clearTimeout(idle);idle=setTimeout(()=>document.body.classList.remove('near'),2500)})
-function size(c){
-  c.width=Math.round(innerWidth*devicePixelRatio)
-  c.height=Math.round(innerHeight*devicePixelRatio)
+// 전체 화면이 풀려 제목줄과 작업 표시줄이 보여도, 그림은 줄이지 않고 프로젝터의 같은 점에 둔다. 줄이면 맞춘 벽이 다 어긋난다.
+function frame(){
+  const s=window.screen,b=(outerWidth-innerWidth)/2
+  if(!window.beam?.held||innerWidth<s.width*.9||innerHeight<s.height*.75||innerHeight>=s.height) return [innerWidth,innerHeight,0,0]
+  return [s.width,s.height,s.availLeft-screenX-b,s.availTop-screenY-(outerHeight-innerHeight-b)]
 }
-size(screen)
-addEventListener('resize',()=>{size(screen);dirty=true})
+const wide=()=>{const [w,h]=frame();return {w:Math.round(w*devicePixelRatio),h:Math.round(h*devicePixelRatio)}}
+function size(c){
+  const [w,h,x,y]=frame(),n=wide()
+  c.width=n.w;c.height=n.h;c.style.cssText=`width:${w}px;height:${h}px;left:${x}px;top:${y}px`
+}
+let was=''
+function settle(){const now=frame()+'|'+devicePixelRatio;if(now!==was){was=now;size(screen);dirty=true}}
+settle()
+addEventListener('resize',settle)
 window.beam={
+  held:false,
+  size:wide,
   begin(){
     measuring=true
     document.querySelector('button').hidden=true
@@ -32,19 +43,19 @@ window.beam={
     return {w:pattern.width,h:pattern.height}
   },
   show(p){
-    if(pattern.width!==Math.round(innerWidth*devicePixelRatio)||pattern.height!==Math.round(innerHeight*devicePixelRatio))
+    if(pattern.width!==wide().w||pattern.height!==wide().h)
       throw Error('창 크기가 바뀌었습니다. 다시 재세요.')
     display(pattern.getContext('2d'),p)
   },
   send(map,input){
     measuring=false;screen.hidden=false;pattern.hidden=true
     document.querySelector('button').hidden=false
-    gpu.setMap(map);source=input;dirty=true
+    settle();gpu.setMap(map);source=input;dirty=true
     document.body.classList.toggle('on',!!input)
   }
 }
 function draw(){
-  requestAnimationFrame(draw)
+  requestAnimationFrame(draw);settle()
   if(measuring||!source||source.readyState<2) return
   if(dirty||source.tagName==='VIDEO'||source.live||source.fresh){
     gpu.draw(source)

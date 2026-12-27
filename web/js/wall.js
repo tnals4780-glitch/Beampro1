@@ -1,6 +1,6 @@
 // 벽 지도를 자르고 고치는 계산. 화면과 장치는 모른다.
 import {grid} from './manual.js'
-import {adjust,largest} from './measure.js'
+import {adjust} from './measure.js'
 
 // 지도에서 view의 한 부분 [x,y,w,h]만 떼어 0~1 화면으로 쓴다.
 export function crop(map,[x,y,w,h],thin=1){
@@ -113,8 +113,20 @@ function solid({cols,rows,ok}){
 }
 // 그 안에서 가장 큰 16:9
 function biggest(map){
-  const {cols,rows}=map,r=largest(solid(map),cols,rows)
-  return [r.x/(cols-1),r.y/(rows-1),(r.w-1)/(cols-1),(r.h-1)/(rows-1)]
+  // 칸 하나씩 줄여 가며 찾는다. sum은 왼쪽 위부터 더한 칸 수다.
+  const {cols,rows}=map,mask=solid(map),W=cols+1,sum=new Uint32Array(W*(rows+1)),tall=w=>Math.round((w-1)*(rows-1)/(cols-1))+1
+  for(let y=0;y<rows;y++) for(let x=0;x<cols;x++) sum[(y+1)*W+x+1]=mask[y*cols+x]+sum[y*W+x+1]+sum[(y+1)*W+x]-sum[y*W+x]
+  const spot=w=>{
+    const h=tall(w);let best=null,near=1/0
+    for(let y=0;y+h<=rows;y++) for(let x=0;x+w<=cols;x++){
+      if(sum[(y+h)*W+x+w]-sum[y*W+x+w]-sum[(y+h)*W+x]+sum[y*W+x]<w*h) continue
+      const d=Math.hypot(2*x+w-cols,2*y+h-rows);if(d<near){near=d;best=[x/(cols-1),y/(rows-1),(w-1)/(cols-1),(h-1)/(rows-1)]}
+    }
+    return best
+  }
+  let lo=1,hi=cols,best=[0,0,1,1]
+  while(lo<=hi){const w=(lo+hi)>>1,at=spot(w);if(at){best=at;lo=w+1}else hi=w-1}
+  return best
 }
 
 export function wallFrom(cover,avoid,{w,h}){

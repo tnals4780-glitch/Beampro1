@@ -60,7 +60,7 @@ function say(text){said=text;fresh=false;el('status').textContent=text||factLine
 // 잠깐 보이고 사라지는 말
 function brief(text){say(text);setTimeout(()=>{if(said===text) say('')},4000)}
 function factLine(){
-  if(place==='real') return astray()?'화면이 아직 노트북에 있어요. 벽에는 나오지 않아요':connected()?shooting?qrOn()&&shooting!=='read'?'벽에 QR이 떠 있어요':'벽에 시범 화면이 떠 있어요':odd()?'맞출 때와 화면 모양이 달라요. 사진으로 다시 맞추세요':(!wall||(wall.flat&&!wall.edits.length)?'맞추지 않음. 화면을 그대로 비추고 있어요':wall.flat?'손으로 맞춤':sure?'벽에 맞춤. 평평하게 비추고 있어요':'지난번 맞춤으로 비추고 있어요'):'프로젝터를 찾았어요'
+  if(place==='real') return astray()?'화면이 아직 노트북에 있어요. 벽에는 나오지 않아요':connected()?loose()?'벽 화면이 가득 차지 않았어요. 이 화면을 한 번 누르면 가득 차요':shooting?qrOn()&&shooting!=='read'?'벽에 QR이 떠 있어요':'벽에 시범 화면이 떠 있어요':odd()?'맞출 때와 화면 모양이 달라요. 사진으로 다시 맞추세요':(!wall||(wall.flat&&!wall.edits.length)?'맞추지 않음. 화면을 그대로 비추고 있어요':wall.flat?'손으로 맞춤':sure?'벽에 맞춤. 평평하게 비추고 있어요':'지난번 맞춤으로 비추고 있어요'):'프로젝터를 찾았어요'
   return screen.isExtended?'가상 방에서 보고 있어요':'프로젝터를 기다리고 있어요. 지금 보이는 벽은 연습용 가상 방이에요'
 }
 const safely=fn=>async e=>{
@@ -113,13 +113,26 @@ function planes(){
 /* 벽 */
 const connected=()=>win&&!win.closed&&win.beam
 const ready=()=>wall||(place==='real'&&connected())
-const beamRatio=()=>place==='real'&&connected()?win.innerWidth/win.innerHeight:16/9
+const beamSize=()=>{const {w,h}=win.beam.size();return {width:w,height:h}}
+const beamRatio=()=>{if(place!=='real'||!connected()) return 16/9;const {width,height}=beamSize();return width/height}
 // 재지 않은 벽에서는 그림이 프로젝터 화면 비율대로 늘어난다.
 // 두 화면인데 비추기 창의 가운데가 조종 창과 같은 화면에 있으면 벽에는 아무것도 나오지 않는다.
 const astray=()=>{
   if(!connected()||!screen.isExtended||here) return false
   const x=win.screenX+win.outerWidth/2,y=win.screenY+win.outerHeight/2,X=screen.availLeft??0,Y=screen.availTop??0
   return x>=X&&x<X+screen.availWidth&&y>=Y&&y<Y+screen.availHeight
+}
+// 프로젝터에 있는데 가득 차지 않았다. Esc를 누르거나 크롬이 전체 화면을 풀면 이렇게 된다.
+const loose=()=>connected()&&screen.isExtended&&!here&&!astray()&&!(win.innerWidth>=win.screen.width-1&&win.innerHeight>=win.screen.height-1)
+// 가득 찬 화면으로 되돌린다. 확장이 있으면 스스로, 없으면 조종 창을 막 누른 때만 된다(크롬의 규칙).
+let filling=null
+async function fill(){
+  if(!loose()) return true
+  if(ours) await (filling||=hands('beam').catch(()=>{}).finally(()=>{filling=null}))
+  else if(navigator.userActivation.isActive) win.postMessage('full',{targetOrigin:location.origin,delegate:'fullscreen'})
+  for(let i=0;i<15&&loose();i++) await wait(100)
+  if(at) render()
+  return !loose()
 }
 let here=false,barred=false,strayed=false // here: 노트북 화면에 띄운 채로 쓰겠다고 골랐다. barred: 크롬의 ‘창 관리’ 허락이 막혔다.
 navigator.permissions?.query({name:'window-management'}).then(p=>{const see=()=>{barred=p.state==='denied';if(at) render()};see();p.onchange=see},()=>{})
@@ -182,6 +195,8 @@ function placeRect(){
   if(!wall) return [0,0,1,1]
   return spot.mode==='own'?spot.rect:spot.mode==='avoid'&&emptySpot()||wall.big
 }
+// steady: 창이 조금 줄어도 그림을 프로젝터의 같은 점에 둔다(beam.html)
+const steady=()=>screen.isExtended&&!here&&!astray()
 function aim(thin=1,map=raw||focusing?null:mapNow()){
   if(busy&&place==='virtual') return
   if(shooting) return showPattern()
@@ -194,7 +209,7 @@ function aim(thin=1,map=raw||focusing?null:mapNow()){
   if(use&&!tint) use={...use,gain:undefined}
   target={source,map:use}
   if(place==='virtual'){if(use&&gpu) gpu.setMap(use)}
-  else if(connected()) win.beam.send(use||grid('5'),source)
+  else if(connected()){win.beam.held=steady();win.beam.send(use||grid('5'),source)}
 }
 video.addEventListener('resize',()=>aim())
 
@@ -350,10 +365,15 @@ async function practice(){
 }
 /* 사진 한 장으로 맞추기. shooting은 'wait'(시범 화면을 띄우고 사진을 기다림), 'read'(사진을 읽는 중), 빈 값이다. */
 let reading=null
-const beamSize=()=>({width:Math.round(win.innerWidth*win.devicePixelRatio),height:Math.round(win.innerHeight*win.devicePixelRatio)})
+// shown: 무늬를 띄운 창의 크기. moved: 띄워 둔 채로 크기가 바뀐 때
+let shown='',moved=0
+const seal=()=>[win.innerWidth,win.innerHeight,...Object.values(beamSize())].join()
 function showPattern(){
   if(!connected()) return
-  const {width,height}=beamSize()
+  win.beam.held=steady()
+  const {width,height}=beamSize(),now=seal()
+  if(shown&&shown!==now) moved=Date.now()
+  shown=now
   if(sample?.width!==width||sample.height!==height){sample=page(width,height);phone.drawPattern(sample.getContext('2d'),width,height)}
   target=null;win.beam.send(grid('5'),qrOn()?qrCard(width,height):sample)
 }
@@ -408,18 +428,33 @@ function shoot(){
   if(astray()) return go('home')
   if(input===video&&!video.srcObject) video.pause()
   problem='';fine=raw=false;shooting='wait';say('')
-  if(!link||link.state==='fail') join();else report('wait')
+  shown='';moved=0;if(loose()) fill()
+  if(link?.state==='open') report('wait');else join()
   if(at!=='measure') go('measure');else{aim();render()}
+}
+// 크롬은 갤럭시의 고효율 사진(HEIC)을 못 연다. 서버가 JPG로 바꿔 준다. 이런 파일은 종류가 비어 있을 때가 많아 속을 본다.
+async function readable(blob){
+  if(blob&&/^ftyp(hei|hev|mif1|msf1)/.test(await blob.slice(4,12).text())){
+    const r=await fetch('/api/photo/open',{method:'POST',body:blob});if(r.ok) return r.blob()
+    throw Error((await r.json()).message)
+  }
+  if(!blob?.type?.startsWith('image/')) throw Error('사진 파일을 넣어 주세요')
+  return blob
 }
 function endShoot(){part();reading?.abort();reading=null;if(shooting){shooting='';aim()}problem=''}
 // 새 사진을 다 읽기 전에는 앞에 맞춘 벽을 지우지 않는다. 사진은 저장하지 않는다.
 async function takePhoto(blob){
   if(shooting!=='wait') return
-  if(!blob?.type?.startsWith('image/')) {problem='사진 파일을 넣어 주세요';report('retry',problem);return render()}
+  // 무늬를 띄운 뒤 창 크기가 바뀌었으면 찍힌 무늬가 지금 것과 다를 수 있다
+  if(loose()||shown!==seal()||Date.now()-moved<4000){
+    const ok=await fill();if(shooting!=='wait') return
+    moved=0;aim();problem=ok?'찍는 사이에 벽 화면 크기가 바뀌었어요. 지금 화면을 다시 찍어 주세요':'벽 화면이 가득 차지 않았어요. 노트북에서 ‘벽에 가득 채우기’를 누른 뒤 다시 찍어 주세요'
+    report('retry',problem);return render()
+  }
   const mine=reading=new AbortController();problem='';shooting='read';report('working','벽을 맞추고 있어요');render()
   try{
     await wait(30) // ‘읽는 중’을 먼저 보인다
-    const size=beamSize(),got=await phone.fitPhoto(blob,{...size,signal:mine.signal});if(mine.signal.aborted) return
+    const size=beamSize(),got=await phone.fitPhoto(await readable(blob),{...size,signal:mine.signal});if(mine.signal.aborted) return
     const {white}=got,seen={w:white.width,h:white.height},fresh=wallFrom(got.cover,got.avoid,seen),next=upright(fresh)
     next.seen=seen;next.photo=await createImageBitmap(new ImageData(new Uint8ClampedArray(white.data),white.width,white.height))
     if(next!==fresh) next.photo=await turned(next.photo)
@@ -442,7 +477,7 @@ async function flipWall(){
   if(seen) wall.photo=await turned(seen)
   rebuild();render();await keepWall()
 }
-const picking=()=>{const i=Object.assign(document.createElement('input'),{type:'file',accept:'image/*'});i.onchange=()=>takePhoto(i.files[0]);i.click()}
+const picking=()=>{const i=Object.assign(document.createElement('input'),{type:'file',accept:'image/*,.heic,.heif'});i.onchange=()=>takePhoto(i.files[0]);i.click()}
 const target4=e=>at==='decor'&&!draft?holding()||decor.at(...toView(e)):null
 addEventListener('dragover',e=>{if(shooting||at==='decor'){e.preventDefault();document.body.classList.add('dropping')}})
 addEventListener('dragleave',e=>{if(!e.relatedTarget) document.body.classList.remove('dropping')})
@@ -450,9 +485,9 @@ addEventListener('drop',e=>{document.body.classList.remove('dropping');if(shooti
   e.preventDefault();const to=target4(e);if(!to) return say('먼저 물건을 고른 다음 끌어 놓으세요')
   if(picked!==to.id) hold(to.id);safely(()=>giveClip(e.dataTransfer.files[0]))()
 }})
-addEventListener('paste',e=>{if(shooting){const f=[...e.clipboardData.files].find(f=>f.type.startsWith('image/'));if(f){e.preventDefault();takePhoto(f)}else{problem='복사한 것이 사진이 아니에요. 사진을 열고 복사한 다음 다시 붙여넣으세요';render()}}})
+addEventListener('paste',e=>{if(shooting){const f=e.clipboardData.files[0];if(f){e.preventDefault();takePhoto(f)}else{problem='복사한 것이 사진이 아니에요. 사진을 열고 복사한 다음 다시 붙여넣으세요';render()}}})
 function byHand(){
-  if(!wall) wall=flatWall(place==='real'&&connected()?{w:win.innerWidth,h:win.innerHeight}:{w:1920,h:1080})
+  if(!wall) wall=flatWall(place==='real'&&connected()?win.beam.size():{w:1920,h:1080})
   if(wall.flat&&place==='virtual'){wall.axes=slope();wall.start=true}
   endShoot();rebuild();showPhoto();say('');render()
 }
@@ -684,10 +719,7 @@ addEventListener('click',e=>{if(!e.target.closest?.('[data-id=virtual],[data-id=
 // 비추기 창을 새로 고치면 그 창이 준비되자마자 부른다.
 window.beamReady=()=>{aim();win?.addEventListener?.('resize',resized)}
 // 창 안의 단추를 따로 누르지 않아도, 조종 창에서 다음에 누르는 순간 벽에 가득 채운다.
-addEventListener('click',()=>setTimeout(()=>{
-  const x=connected()&&win.screenX,there=x!==false&&(x<screen.availLeft||x>=screen.availLeft+screen.availWidth)
-  if(there&&!win.document.fullscreenElement&&navigator.userActivation.isActive) win.postMessage('full',{targetOrigin:location.origin,delegate:'fullscreen'})
-}))
+addEventListener('click',()=>setTimeout(()=>{if(loose()) fill()}))
 // 벽에 비출 곳이 없어지면 공유를 끝낸다.
 function lost(text){
   if(video.srcObject) player.stop()
@@ -696,10 +728,11 @@ function lost(text){
   if(win&&!win.closed) win.close()
   win=null;here=youtube=false;go('home');say(text);render()
 }
-let extended=screen.isExtended
+let extended=screen.isExtended,slid=false
 setInterval(()=>{
   if(win?.closed) return lost('비추기 창이 닫혔어요. ‘벽에 화면 띄우기’를 누르면 다시 이어져요')
-  const was=strayed;strayed=astray()
+  const was=strayed,slack=slid;strayed=astray();slid=loose()
+  if(slid&&!slack) fill();else if(slid!==slack) render()
   if(was===strayed) return
   if(strayed) endShoot() // 노트북에 뜬 무늬를 찍게 두지 않는다
   render();if(!strayed) safely(raise)()
@@ -1005,10 +1038,14 @@ function pick(mode,name){
 function steps(f){
   const read=shooting==='read',open=link?.state==='open',stop=button('stop','그만두기',()=>{endShoot();wall?render():go('home')})
   const skip=!read&&!wall&&button('plain','맞추지 않고 쓰기',()=>{localStorage.setItem('plain','1');go('home')})
+  if(loose()&&!read){
+    panel('half phone',html('<h1>벽 화면이 가득 차지 않았어요</h1>'),html('<p>제목줄이나 작업 표시줄이 보이면 벽을 제대로 맞출 수 없어요. 아래를 누르면 가득 차요.</p>'))
+    return put(f,button('fill','벽에 가득 채우기',fill,'main'),stop,skip)
+  }
   if(qrOn()&&!read){
     const box=html('<div class="qr"></div>');box.append(link.url?qr(560):html('<p>QR을 준비하고 있어요.<br>10초쯤 걸려요</p>'))
     panel('half phone',html('<h1>휴대폰 카메라로 QR을 찍으세요</h1>'),html('<div class="beside"><ol><li class="now">QR을 비추면 나오는 주소를 누르세요. 벽에도 같은 QR이 있어요.</li><li>휴대폰에서 ‘사진 찍기’를 누르고 벽을 찍으세요.</li><li>벽 화면이 저절로 평평해져요.</li></ol></div>'),
-      html('<p class="how">휴대폰에서 안 열리면 노트북과 같은 와이파이인지 보세요. 윈도우가 물으면 ‘허용’을 누르세요.</p>'))
+      html(`<p class="how">휴대폰에서 안 열리면 노트북과 같은 와이파이인지 보세요. 윈도우가 물으면 ‘허용’을 누르세요.</p>`))
     el('panel').querySelector('.beside').prepend(box)
     return put(f,button('hand-photo','사진을 직접 넣기',()=>{part();link={state:'hand'};aim();render()}),stop,skip)
   }
@@ -1140,7 +1177,7 @@ function turnScene(n){
   const list=outfits(item,face!==null);wear(item,list[(Math.max(0,list.findIndex(o=>wears(item,o)))+n+list.length)%list.length])
 }
 // 십자나 고르는 점을 옮긴다. 거리는 프로젝터 화면의 칸 수다.
-const cell=()=>1/(connected()?win.innerWidth:1920)
+const cell=()=>1/(connected()?beamSize().width:1920)
 let moving=0
 function shiftPoint(dx,dy){
   const k=cell(),to=([x,y])=>[x+dx*k,y+dy*k*viewRatio()].map(v=>Math.max(0,Math.min(1,v)))

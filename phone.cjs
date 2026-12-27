@@ -68,6 +68,20 @@ function imageType(b){
   if(b[0]===255&&b[1]===216&&b[2]===255)return 'image/jpeg'
   if(b.subarray(0,8).toString('hex')==='89504e470d0a1a0a')return 'image/png'
   if(b.toString('ascii',0,4)==='RIFF'&&b.toString('ascii',8,12)==='WEBP')return 'image/webp'
+  if(b.toString('ascii',4,8)==='ftyp'&&/hei[cxms]|hev[cx]|mif1|msf1/.test(b.toString('ascii',8,Math.min(64,b.readUInt32BE(0)))))return 'image/heic'
+}
+// 크롬은 갤럭시의 고효율 사진(HEIC)을 못 연다. 윈도우의 확장으로 JPG로 바꾼다. 메모리에서만 하고 파일은 만들지 않는다.
+let turning=Promise.resolve()
+const heic=bytes=>turning=turning.catch(()=>{}).then(()=>new Promise((ok,no)=>{
+  const p=require('node:child_process').execFile(powershell,['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'heic.ps1')],
+    {windowsHide:true,timeout:30000,encoding:'buffer',maxBuffer:120*1024*1024},(e,out)=>!e&&imageType(out)==='image/jpeg'?ok(out):
+      no(Error('이 노트북은 고효율(HEIC) 사진을 못 열어요. 휴대폰 카메라 설정에서 ‘고효율 사진’을 끄고 다시 찍어 주세요.')))
+  p.stdin.on('error',()=>{}).end(bytes)
+}))
+async function picture(bytes){
+  const type=imageType(bytes)
+  if(!type)throw Error('사진을 읽을 수 없어요. JPG나 PNG, 갤럭시의 고효율(HEIC) 사진을 넣어 주세요.')
+  return type==='image/heic'?{bytes:await heic(bytes),type:'image/jpeg'}:{bytes,type}
 }
 module.exports=function createPhone(findWifi=wifi,ttl=600000,snapshot=findWifi===wifi?wifiAddress:()=>undefined){
   let active,pending,check,blocked
@@ -166,14 +180,15 @@ module.exports=function createPhone(findWifi=wifi,ttl=600000,snapshot=findWifi==
     }
     if(url==='/photo'&&!s.busy&&!s.photo&&['wait','retry'].includes(s.status.state)){
       s.busy=true
-      let bytes
-      try{bytes=await read(req,limit)}catch{return json(res,{message:'25MB 이하 사진을 골라 주세요.'},413)}
-      finally{s.busy=false}
+      let photo
+      try{
+        let bytes
+        try{bytes=await read(req,limit)}catch{return json(res,{message:'25MB 이하 사진을 골라 주세요.'},413)}
+        if(active===s&&h['x-beam']===s.key)try{photo=await picture(bytes)}catch(e){return json(res,{message:e.message},415)}
+      }finally{s.busy=false}
       if(active!==s)return deny()
       if(h['x-beam']!==s.key)return json(res,{state:'moved'},409)
-      const type=imageType(bytes)
-      if(!type)return json(res,{message:'사진을 읽을 수 없어요. 카메라 설정에서 고효율을 끄고 JPG로 다시 찍어 주세요.'},415)
-      s.photo={bytes,type}
+      s.photo=photo
       s.status={state:'working',message:'벽을 맞추고 있어요.'}
       emit('photo')
       return json(res,s.status)
@@ -197,6 +212,15 @@ module.exports=function createPhone(findWifi=wifi,ttl=600000,snapshot=findWifi==
       if(post&&route==='display/extend'){
         await run(path.join(system,'DisplaySwitch.exe'),['/extend'],{windowsHide:true,timeout:10000})
         return json(res,{ok:true})
+      }
+      if(post&&route==='photo/open'){ // 노트북에 바로 넣은 HEIC
+        if(h.origin!=='http://'+h.host)return res.writeHead(403).end()
+        let bytes
+        try{bytes=await read(req,limit)}catch{return json(res,{message:'25MB 이하 사진을 골라 주세요.'},413)}
+        try{
+          const p=await picture(bytes)
+          return res.writeHead(200,{'Content-Type':p.type,'X-Content-Type-Options':'nosniff'}).end(p.bytes)
+        }catch(e){return json(res,{message:e.message},415)}
       }
       if(post&&route==='phone/search')return json(res,await start(true))
       if(post&&route==='phone/search-stop'){if(active?.search)stop();return json(res,{ok:true})}

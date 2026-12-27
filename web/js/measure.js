@@ -324,9 +324,11 @@ export function chart({projector,mode='avoid',width:w,height:h,pos2,valid,low,we
         const at=[0,1].map(k=>guess.reduce((s,g)=>s+g[k],0)/guess.length)
         if(full||at.some(v=>v<=0||v>=1)) more.push(i,...at)
       }
-      for(let k=0;k<more.length;k+=3){const i=more[k];ok[i]=2;pos[2*i]=Math.max(0,Math.min(1,more[k+1]));pos[2*i+1]=Math.max(0,Math.min(1,more[k+2]))}
+      for(let k=0;k<more.length;k+=3){const i=more[k];ok[i]=2;pos[2*i]=more[k+1];pos[2*i+1]=more[k+2]}
     }
-    for(let i=0;i<ok.length;i++) ok[i]=+!!ok[i]
+    // 테두리를 한 칸 넘게 벗어난 것은 빛이 닿지 않는 곳이다. 넣어 두면 편 화면의 가장자리가 잘린다.
+    for(let i=0;i<ok.length;i++) ok[i]=+(ok[i]===1||ok[i]===2&&[cols-1,rows-1].every((c,k)=>Math.max(-pos[2*i+k],pos[2*i+k]-1)*c<=1))
+    for(let i=0;i<pos.length;i++) pos[i]=ok[i>>1]?Math.max(0,Math.min(1,pos[i])):0
   }
   return {version:1,projector,aspect:16/9,cols,rows,pos,ok,...(trusted?{gain}:{}),rect,cells,missing:1-read/Math.max(1,litCount),repaired,fineFilled,zones}
 }
