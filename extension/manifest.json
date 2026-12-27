@@ -1,0 +1,40 @@
+{
+ "manifest_version": 3,
+ "name": "빔control 유튜브 리모컨",
+ "version": "1.0",
+ "description": "빔control에서 누른 조이스틱 단추를 유튜브 화면에서 대신 누릅니다. 이 노트북 밖으로는 아무것도 보내지 않습니다.",
+ "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArR2zQ3zJBK1+/+FxHFKYyHsf07Q0zxxJmjGl8NmGxDhirhhxgASBj9p2EVMtXL4zWF5t7527SwhdDysHPZ3vKz8jWvdbi258JSdODPcANmwH3o7E/7VdTXNzIuUSXzB3YJe+tIyoKcx2kvLgPrSFtoXNkknmGUl9iAkDluSByt6CYkYHlBX1FFwZ4YI1IwD+ObQtl77rUUiez4YeIiz9qC92NfLAN23Nw8NQjHi4ILq3+ZNxeg/r/IGVp6uQfXo+8A1miaEi8bpVZD1CrLh856H9vU7BE64uG+gBjjmdjG9FVTWwWymVX+UpMVsw2xRd+BqowkEqxxPsHv0Wta7nsQIDAQAB",
+ "permissions": [
+  "desktopCapture",
+  "contentSettings",
+  "system.display"
+ ],
+ "host_permissions": [
+  "https://www.youtube.com/*",
+  "https://consent.youtube.com/*",
+  "http://127.0.0.1:47321/*"
+ ],
+ "background": {
+  "service_worker": "hands.js"
+ },
+ "content_scripts": [
+  {
+   "matches": [
+    "https://www.youtube.com/*",
+    "https://consent.youtube.com/*"
+   ],
+   "css": [
+    "youtube.css"
+   ],
+   "js": [
+    "youtube.js"
+   ],
+   "run_at": "document_start"
+  }
+ ],
+ "externally_connectable": {
+  "matches": [
+   "http://127.0.0.1:47321/*"
+  ]
+ }
+}

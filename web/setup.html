@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>빔control 유튜브 준비</title><link rel="icon" href="data:,"><link rel="stylesheet" href="fonts/orbit/font.css"><link rel="stylesheet" href="fonts/gowun-dodum/font.css">
+<style>
+:root{--lamp:#f6ddb0;--ink:#33230d;--text:#f3e9d6;--soft:#c9d0bd;--side:#23423f;color-scheme:dark}
+body{margin:0;background:#122020;color:var(--text);font:1.15rem/1.6 "Gowun Dodum",sans-serif;word-break:keep-all}
+main{max-width:62rem;margin:0 auto;padding:2rem 1.5rem 3rem}
+h1{font:400 2rem "Orbit",sans-serif;word-spacing:-.28em;margin:0}h2{font:400 1.3rem "Orbit",sans-serif;word-spacing:-.28em;margin:0 0 .3rem}p{margin:.2rem 0 .7rem}
+ol{list-style:none;padding:0;margin:1.5rem 0}li{display:grid;grid-template-columns:20rem 1fr;gap:1.8rem;align-items:center;padding:1.1rem 0;border-top:1px solid #35504b}
+svg{width:100%;display:block;background:#1f1f1f;border-radius:.3rem}svg text{font:13px sans-serif;fill:#ddd}.hot{fill:none;stroke:var(--lamp);stroke-width:4}
+button,a.btn{display:inline-block;border:0;border-radius:.2rem;padding:.6rem 1.1rem;font:inherit;background:var(--side);color:var(--text);cursor:pointer;text-decoration:none}
+.main{background:var(--lamp)!important;color:var(--ink)!important}code{background:#0b1515;padding:.15rem .5rem;border-radius:.2rem;overflow-wrap:anywhere}small{color:var(--soft)}
+:focus-visible{outline:.2rem solid var(--text);outline-offset:.2rem}
+@media(max-width:760px){li{grid-template-columns:1fr}svg{max-width:20rem}}
+</style>
+<main>
+<section id="done" hidden><h1>준비가 끝났어요</h1><p>이제 조이스틱으로 유튜브를 볼 수 있어요. 다음부터는 하지 않아도 돼요.</p><a class="btn main" href="index.html">빔control로 돌아가기</a></section>
+<section id="todo"><h1>유튜브 리모컨을 한 번만 넣어 주세요</h1>
+<p>조이스틱으로 유튜브를 고르게 해 주는 작은 프로그램이에요. 크롬이 사람이 직접 넣어야만 받아 줘요. 마우스로 1분쯤 걸려요.</p>
+<ol>
+<li><svg viewBox="0 0 320 130" role="img" aria-label="새 탭의 주소창에 chrome://extensions를 붙여넣은 그림"><rect width="320" height="34" fill="#35363a"/><rect x="10" y="8" width="110" height="26" rx="6" fill="#1f1f1f"/><text x="20" y="25">새 탭</text><text x="130" y="25">+</text><rect x="40" y="46" width="250" height="30" rx="15" fill="#35363a"/><text x="56" y="66">chrome://extensions</text><rect class="hot" x="38" y="44" width="254" height="34" rx="17"/></svg>
+<div><h2>1. 확장 프로그램 화면 열기</h2><p>주소를 복사하고 <b>Ctrl+T</b>로 새 탭을 연 뒤, <b>Ctrl+V</b>와 <b>Enter</b>를 누르세요.</p><button data-copy="chrome://extensions">주소 복사</button></div></li>
+<li><svg viewBox="0 0 320 130" role="img" aria-label="오른쪽 위의 개발자 모드 스위치를 켠 그림"><text x="16" y="32">확장 프로그램</text><text x="196" y="32">개발자 모드</text><rect x="272" y="18" width="34" height="20" rx="10" fill="#8ab4f8"/><circle cx="296" cy="28" r="8" fill="#fff"/><rect class="hot" x="186" y="10" width="126" height="36" rx="6"/><rect x="16" y="62" width="288" height="50" rx="6" fill="#292a2d"/></svg>
+<div><h2>2. 개발자 모드 켜기</h2><p>그 화면의 <b>오른쪽 위</b>에 있는 스위치를 켜세요. 켜 둔 채로 두어야 해요.</p></div></li>
+<li><svg viewBox="0 0 320 130" role="img" aria-label="압축해제된 확장 프로그램 로드 단추를 누르고 폴더를 고르는 그림"><rect x="14" y="14" width="196" height="30" rx="15" fill="#35363a"/><text x="26" y="34">압축해제된 확장 프로그램 로드</text><rect class="hot" x="12" y="12" width="200" height="34" rx="17"/><rect x="40" y="58" width="266" height="62" rx="4" fill="#f0f0f0"/><text x="50" y="80" style="fill:#222">폴더:</text><rect x="86" y="66" width="210" height="20" fill="#fff" stroke="#888"/><text x="92" y="81" style="fill:#222">...\extension</text><rect x="214" y="92" width="82" height="22" fill="#ddd" stroke="#888"/><text x="226" y="108" style="fill:#222">폴더 선택</text></svg>
+<div><h2>3. 폴더 넣기</h2><p>왼쪽 위 <b>압축해제된 확장 프로그램 로드</b>를 누르세요. 창이 뜨면 맨 아래 <b>폴더</b> 칸에 <b>Ctrl+V</b>로 붙여넣고 <b>폴더 선택</b>을 누르세요. 창이 남아 있으면 한 번 더 누르세요.</p><button id="folder">폴더 주소 복사</button> <small id="path"></small></div></li>
+</ol>
+<p>다 되면 이 화면이 저절로 바뀌어요. 전에 넣었는데 이 화면이 나왔다면 1번 화면에서 ‘빔control 유튜브 리모컨’과 개발자 모드가 켜져 있는지 보세요. 빔control 폴더를 옮겼다면 3번을 다시 하세요.</p>
+<a class="btn" id="old" href="index.html">지금은 마우스로 볼게요</a></section>
+</main>
+<script type="module">
+const copy=async(b,text)=>{await navigator.clipboard.writeText(text);const was=b.textContent;b.textContent='복사했어요';setTimeout(()=>{b.textContent=was},1500)}
+document.querySelector('[data-copy]').onclick=e=>copy(e.target,e.target.dataset.copy)
+const {folder}=await fetch('/api/browser/setup',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(r=>r.json()).catch(()=>({}))
+path.textContent=folder||''
+document.querySelector('#folder').onclick=e=>copy(e.target,folder)
+old.onclick=()=>sessionStorage.setItem('tube-old','1')
+// 확장은 넣은 뒤에 열린 페이지에서만 보인다. 안 보이는 작은 페이지를 새로 열어 보며 기다린다.
+const look=()=>{const f=document.createElement('iframe');f.hidden=true;f.src='tube.html';f.onload=async()=>{
+ const there=f.contentWindow.chrome?.runtime?.sendMessage;f.remove()
+ if(!there)return setTimeout(look,1500)
+ sessionStorage.removeItem('tube-old');todo.hidden=true;done.hidden=false;document.querySelector('#done a').focus()
+};document.body.append(f)}
+look()
+</script></html>

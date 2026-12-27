@@ -1,0 +1,14 @@
+﻿<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>유튜브 검색</title><form><input type=search maxlength=100 required placeholder="유튜브 검색" style="font-size:6vw;width:100%" enterkeyhint=search autocomplete=off></form>
+<script>
+const ticket=location.pathname.slice(1),input=document.querySelector('input')
+const ready=fetch('/open',{method:'POST',headers:{'x-beam':ticket}}).then(r=>r.json())
+document.querySelector('form').onsubmit=async e=>{
+ e.preventDefault()
+ try{
+  const r=await fetch('/query',{method:'POST',headers:{'x-beam':(await ready).key},body:input.value})
+  if(!r.ok)throw Error()
+  input.value='';input.placeholder='벽에서 결과를 확인하세요'
+ }catch{input.value='';input.placeholder='QR을 다시 찍어 주세요'}
+}
+</script>

@@ -108,7 +108,7 @@ export function create({ game, objects, seed, options } = {}) {
     if (layer !== 'back') return
     ctx.save()
     ctx.fillStyle = `rgba(0,0,0,${0.68 * (1 - glow)})`
-    ctx.fillRect(0, 0, w, h)
+    ctx.fillRect(-w, -h, 3 * w, 3 * h) // 놀이 자리 밖의 벽도 함께 어두워진다
     if (state.won) {
       ctx.globalCompositeOperation = 'lighter'
       const pools = lights.map(l => [l.x * w, l.y * h]).sort((a, b) => a[0] - b[0])

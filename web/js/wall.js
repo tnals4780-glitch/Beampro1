@@ -97,8 +97,8 @@ export function landing(edits,[x,y]){
   return [a,b]
 }
 
-// 빛이 닿는 테두리 안쪽에서 가장 큰 16:9. 물건 가장자리의 가는 틈은 메워서 본다.
-function biggest({cols,rows,ok}){
+// 빛이 닿는 테두리 안쪽. 물건 가장자리의 가는 틈은 메워서 본다.
+function solid({cols,rows,ok}){
   const across=new Uint8Array(ok.length),mask=new Uint8Array(ok.length)
   for(let y=0;y<rows;y++){
     const row=ok.slice(y*cols,y*cols+cols),a=row.indexOf(1)
@@ -109,7 +109,11 @@ function biggest({cols,rows,ok}){
     for(let y=0;y<rows;y++) if(ok[y*cols+x]){if(a<0)a=y;b=y}
     for(let y=a;a>=0&&y<=b;y++) mask[y*cols+x]=across[y*cols+x]
   }
-  const r=largest(mask,cols,rows)
+  return mask
+}
+// 그 안에서 가장 큰 16:9
+function biggest(map){
+  const {cols,rows}=map,r=largest(solid(map),cols,rows)
   return [r.x/(cols-1),r.y/(rows-1),(r.w-1)/(cols-1),(r.h-1)/(rows-1)]
 }
 
@@ -171,6 +175,21 @@ export function soundWall(w){
   return !!(m&&Number.isInteger(m.cols)&&Number.isInteger(m.rows)&&m.cols>1&&m.rows>1&&n<4e6&&nums(m.pos,2*n)&&nums(m.ok,n)&&(!m.gain||nums(m.gain,3*n))
     &&m.projector?.w>0&&m.projector?.h>0&&nums(w.axes,4)&&nums(w.rect,4)&&nums(w.big,4)&&(w.clear===null||nums(w.clear,4))
     &&Array.isArray(w.edits)&&w.edits.every(e=>['2','3','5','fold'].includes(e?.type)&&[e.i,e.dx,e.dy].every(Number.isFinite)))
+}
+
+// 놀이가 쓰는 자리 [x,y,w,h]. 모두 빛 안에 있는 네모다. 비껴 비춰서 귀퉁이가 빠지면 그만큼 좁힌다.
+export function playArea(wall,map){
+  if(!map||wall.flat) return [0,0,1,.985]
+  // 빛이 빠진 칸이 가장 많은 쪽부터 한 줄씩 좁혀서 끝까지 빛 안에 있는 네모를 찾는다
+  const {cols}=map,mask=solid(map);let a=0,b=cols-1,c=0,d=map.rows-1
+  const gone=(n,at)=>{let k=0;for(let i=0;i<n;i++) k+=!mask[at(i)];return k/n}
+  while(a<b&&c<d){
+    const W=b-a+1,H=d-c+1,lost=[gone(H,i=>(c+i)*cols+a),gone(H,i=>(c+i)*cols+b),gone(W,i=>c*cols+a+i),gone(W,i=>d*cols+a+i)],most=Math.max(...lost)
+    if(!most) break
+    const k=lost.indexOf(most);k===0?a++:k===1?b--:k===2?c++:d--
+  }
+  const at=[a/(cols-1),c/(map.rows-1),(b-a)/(cols-1),(d-c)/(map.rows-1)],[,,w,h]=wall.big
+  return at[2]*at[3]>=w*h&&at[2]/at[3]>.75?at:wall.big
 }
 
 // 놀이의 바닥 높이. 빛이 벽 아래까지 닿지 않는 줄은 빼고, 거의 모든 칸이 켜지는 가장 낮은 줄이다.

@@ -3,13 +3,16 @@ import {display,measure} from './measure.js'
 import {renderer} from './warp.js'
 import {grid} from './manual.js'
 import {openBeam,media} from './output.js'
+import {ready as handsReady} from './hands.js'
 import {KINDS,createDecor,draw,createMood,oval,enough,sceneOf,facesOf,rims,starter,within} from './decor.js'
 import {SKINS,drawGrid} from './skins.js'
 import {SCENES,MOODS} from './scenes.js'
-import {crop,fit,tee,applyEdit,folds,landing,wallFrom,flatWall,halfTurn,upright,blank,soundWall,floorOf} from './wall.js'
+import {crop,fit,tee,applyEdit,folds,landing,wallFrom,flatWall,halfTurn,upright,blank,soundWall,playArea} from './wall.js'
 import {createGame} from './game.js'
 import {createInput} from './input.js'
 import {createFx,createSound} from './fx.js'
+import {SHELVES,drawShelves} from './shelves.js'
+import {createBoard} from './board.js'
 import * as battery from './battery.js'
 import * as phone from './photo.js'
 import {drawQR} from './qr.js'
@@ -44,16 +47,20 @@ const store=async(mode,fn)=>{
   return new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)})
 }
 const load=key=>store('readonly',s=>s.get(key)).catch(()=>null)
-const save=(key,value)=>store('readwrite',s=>s.put(value,key)).catch(()=>say('이 브라우저에 저장하지 못했어요. 남은 공간을 확인하세요.'))
+const save=(key,value)=>store('readwrite',s=>s.put(value,key)).catch(e=>{
+  // 자리가 모자란 것이 아니면 하던 일은 그대로 된다. 이어 볼 자리(recent)를 못 적은 것까지 공간 탓으로 말하지 않는다.
+  console.warn('저장 못 함',key,e?.name,e?.message)
+  if(e?.name==='QuotaExceededError') say('이 브라우저에 저장하지 못했어요. 남은 공간을 확인하세요.');else if(key!=='recent') say('저장하지 못했어요. 다시 켜면 지금 것이 없을 수 있어요.')
+})
 const saveDecor=()=>localStorage.setItem('decor-'+place,JSON.stringify(decor))
 
 /* 말과 단추 */
-let said=''
-function say(text){said=text;el('status').textContent=text||factLine()}
+let said='',fresh=false // fresh: 벽에 그린 메뉴가 지금 화면과 같은지
+function say(text){said=text;fresh=false;el('status').textContent=text||factLine()}
 // 잠깐 보이고 사라지는 말
 function brief(text){say(text);setTimeout(()=>{if(said===text) say('')},4000)}
 function factLine(){
-  if(place==='real') return astray()?'화면이 아직 노트북에 있어요. 벽에는 나오지 않아요':connected()?shooting?'벽에 시범 화면이 떠 있어요':odd()?'맞출 때와 화면 모양이 달라요. 사진으로 다시 맞추세요':(!wall||(wall.flat&&!wall.edits.length)?'맞추지 않음. 화면을 그대로 비추고 있어요':wall.flat?'손으로 맞춤':sure?'벽에 맞춤. 평평하게 비추고 있어요':'지난번 맞춤으로 비추고 있어요'):'프로젝터를 찾았어요'
+  if(place==='real') return astray()?'화면이 아직 노트북에 있어요. 벽에는 나오지 않아요':connected()?shooting?qrOn()&&shooting!=='read'?'벽에 QR이 떠 있어요':'벽에 시범 화면이 떠 있어요':odd()?'맞출 때와 화면 모양이 달라요. 사진으로 다시 맞추세요':(!wall||(wall.flat&&!wall.edits.length)?'맞추지 않음. 화면을 그대로 비추고 있어요':wall.flat?'손으로 맞춤':sure?'벽에 맞춤. 평평하게 비추고 있어요':'지난번 맞춤으로 비추고 있어요'):'프로젝터를 찾았어요'
   return screen.isExtended?'가상 방에서 보고 있어요':'프로젝터를 기다리고 있어요. 지금 보이는 벽은 연습용 가상 방이에요'
 }
 const safely=fn=>async e=>{
@@ -79,6 +86,14 @@ function row(id,label,small,fn,cls=''){
   const li=document.createElement('li'),b=button(id,'<span></span><small></small>',fn)
   b.className='row '+cls;b.children[0].textContent=label;b.children[1].textContent=small||''
   li.append(b)
+  return li
+}
+// 좌우로 바꾸는 줄. names는 고를 수 있는 값의 이름, set(n)은 바꾸고 바로 느끼게 한다. X나 누르기는 다음 값으로 넘기고 끝에서 처음으로 돌아온다.
+function dial(id,label,names,value,set,other=''){
+  const li=row(id,label,'',e=>{const d=+e?.target?.dataset?.step;d?b.turn(d):change((value+1)%names.length)}),b=li.firstElementChild,change=n=>{if(n!==value){set(n);render()}}
+  b.classList.add('dial');Object.assign(b,{names,value,other,turn:d=>change(Math.max(0,Math.min(names.length-1,value+d)))})
+  b.setAttribute('aria-label',`${label}: ${names[value]??other}`)
+  b.lastElementChild.innerHTML=`<i data-step="-1"${value>0?'':' class="end"'}>‹</i><span>${names.length>3&&value?names.slice(1).map((_,i)=>`<i class="bar${i<value?' full':''}"></i>`).join(''):names[value]??other}</span><i data-step="1"${value<names.length-1?'':' class="end"'}>›</i>`
   return li
 }
 const rows=(...items)=>{const ul=document.createElement('ul');ul.className='rows';ul.append(...items.filter(Boolean));return ul}
@@ -170,7 +185,7 @@ function placeRect(){
 function aim(thin=1,map=raw||focusing?null:mapNow()){
   if(busy&&place==='virtual') return
   if(shooting) return showPattern()
-  const live=at==='video'&&input
+  const live=at==='video'&&input&&!who&&!layered // 메뉴를 열면 영상 위에 메뉴를 함께 그린다
   const source=live?input:view
   const aspect=live?filled():16/9
   let use=map
@@ -208,29 +223,52 @@ function tick(now){
   }
 }
 function paint(t){
-  if(at==='video'&&input) return
+  if(at==='video'&&input&&!who&&!layered) return
   pen.globalAlpha=1;pen.fillStyle='#000';pen.fillRect(0,0,1920,1080)
+  scene(t);if(at==='video'&&input&&layered) palPaint(t);menuOnWall(t)
+}
+function scene(t){
+  if(at==='video'&&input){const [x,y,w,h]=fit(placeRect(),filled());if(input!==video||video.readyState>1) pen.drawImage(input,x*1920,y*1080,w*1920,h*1080);return}
   if(at==='measure'){
     if(wall){
-      checker()
+      checker();if(fine&&!who&&remote.pad().connected) inLight(()=>sign('X 다음 점, 동그라미 되돌리기, OPTIONS 완료',1,300))
     }
     return
   }
   if(at==='fix'&&focusing) return focusChart()
   if(at==='play'&&game) game.step(t)
-  if(at==='home'&&place==='real'&&!decor.items.length) return welcome()
   const fitting=at==='decor'&&!draft&&act==='fit'&&holding()
   draw(pen,decor.items,t,{photos,media:clip,hide:fitting?.id,mood:at==='play'&&game?game.mood:undefined})
   if(at==='play') game?.paint(t)
+  const mark=at==='decor'&&!who&&aimed();if(mark) for(const l of mark.pts.length?edges(mark.kind,mark.pts,false,mark.faces):[ring(wall?.big)]){stroke(l,18,'#1b1512');stroke(l,10,'#fff3cf')}
   if(fitting) gridOn(fitting);else if(at==='decor'&&place==='real'&&draft) guides()
 }
-// 고르기 전에도 벽에 뭔가 보여야 이어진 줄 안다. 테두리로 평평한지도 눈에 보인다.
-function welcome(){
-  const [x,y,w,h]=wall?.big||[0,0,1,1],X=(x+w/2)*1920,Y=(y+h/2)*1080,k=Math.min(w,h)
-  pen.strokeStyle='#8a7450';pen.lineWidth=6;pen.strokeRect(x*1920+30*k,y*1080+30*k,w*1920-60*k,h*1080-60*k)
-  pen.fillStyle='#f6ddb0';pen.textAlign='center';pen.font=`${92*k}px Orbit`;pen.fillText('화면이 이어졌어요',X,Y-20*k)
-  pen.fillStyle='#b9a27c';pen.font=`${50*k}px Orbit`;pen.fillText('노트북에서 볼 것을 고르세요',X,Y+80*k)
+/* 벽의 메뉴. 노트북에 판이 떠 있으면 벽에도 같은 것을 크게 비춘다. 물건이나 바둑판을 봐야 하는 화면에서는 아래에 띠만 둔다. */
+const sheet=page(1920,1080),board=createBoard(()=>{fresh=false})
+let stir=0,drawn=0
+// 꾸민 벽을 오래 보고 있으면 처음 화면의 메뉴는 물러난다. 아무 단추나 누르면 다시 나온다.
+const asleep=()=>at==='home'&&!who&&decor.items.length>0&&performance.now()-stir>30000
+const boardOn=()=>!el('panel').hidden&&!el('panel').classList.contains('wear')&&!shooting&&!asleep()
+const stripOn=()=>!boardOn()&&!who&&(document.body.classList.contains('padnav')||remote.pad().connected)&&!shooting&&!busy&&(at==='measure'?!fine:at==='decor')
+const hint=()=>{
+  const pad=remote.pad().connected,back=who||at!=='home'?pad?'. 동그라미는 뒤로':'. Esc는 뒤로':''
+  // 놓인 모양대로 말한다: 한 줄로 늘어선 것은 좌우, 여러 줄은 십자키, 목록은 위아래
+  const [a,...b]=el('panel').querySelectorAll('.thing'),way=!a?['위아래로','↑ ↓']:b.some(e=>e.offsetTop!==a.offsetTop)?['십자키로','방향키']:['왼쪽, 오른쪽으로','← →']
+  if(who==='help') return (pad?'단추를 누르면 그림에서 밝아져요':'키를 누르면 그림에서 밝아져요')+back
+  return (document.activeElement?.names?pad?'왼쪽, 오른쪽으로 바꿔요':'← →로 바꿔요':pad?way[0]+' 고르고 X로 들어가요':way[1]+'로 고르고 Enter로 들어가요')+back
 }
+function menuOnWall(t){
+  const whole=boardOn();if(!whole&&!stripOn()) return
+  if(!fresh||t-drawn>.5){
+    fresh=true;drawn=t
+    const c=sheet.getContext('2d'),[x,y,w,h]=wall?.big||[0,0,1,1],box=[x*1920+w*40,y*1080+h*20,w*1840,h*1040],now=document.activeElement,focus=padList().includes(now)?now:whole?chief():null
+    // 꾸미는 동안에는 만지는 자리를 가리지 않게 띠를 반대쪽에 둔다
+    const item=at==='decor'&&holding(),fitting=at==='decor'&&!!(draft||item&&act==='fit'),top=stripTop(box,draft?[draft.at]:at==='decor'&&(item||aimed())?.pts||[],fitting&&item?.pts[tip??0])
+    c.clearRect(0,0,1920,1080);board[whole?'draw':'low'](c,box,{fitting,top,panel:el('panel'),floor:el('floor'),focus,note:said,hint:hint(),corner:power.level===null?'':charge()?.text})
+  }
+  pen.drawImage(sheet,0,0)
+}
+for(const e of ['focusin','focusout','input','change']) addEventListener(e,()=>{fresh=false})
 // 맞추는 동안 벽에 비추는 것. 어두운 방에서도 진짜 물건이 보이게 옅은 빛을 깔고 큰 십자를 놓는다.
 function guides(){
   {
@@ -239,6 +277,16 @@ function guides(){
     cross(draft.at)
   }
 }
+// 벽에서 밝게 두를 물건: 조이스틱이 가리키는 것이나 지울지 묻는 것
+let doomed=null
+// 띠는 물건의 위아래 가운데 넓게 빈 쪽에 둔다. 둘 다 좁으면 지금 만지는 점의 반대쪽이다.
+const stripTop=([,Y,,H],pts,point)=>{
+  if(!pts.length) return false
+  const ys=pts.map(p=>p[1]*1080),above=Math.min(...ys)-Y,below=Y+H-Math.max(...ys)
+  return point&&Math.max(above,below)<H*.25?point[1]*1080>Y+H/2:above>below
+}
+const aimed=()=>{const i=holding();return i?doomed===i.id&&i:decor.items.find(i=>'item-'+i.id===document.activeElement?.dataset?.id)}
+const ring=([x,y,w,h]=[0,0,1,1])=>[[x,y],[x+w,y],[x+w,y+h],[x,y+h],[x,y]]
 const holding=()=>decor.items.find(i=>i.id===picked)
 const scaled=pts=>pts.map(([x,y])=>[x*1920,y*1080])
 // 물건에 비추는 모눈. 꼭짓점을 끌면 바로 따라온다.
@@ -416,9 +464,12 @@ async function keepWall(){const {photo,...keep}=wall;await save('wall-'+place,ke
 async function wallDone(){
   const next=wanted;wanted='';fine=false;say('')
   if(next==='play'||next==='decor') return go(next)
-  if(!next) return go('home')
+  if(!next){ // 처음 맞췄으면 다음에 할 일을 골라 둔다
+    go('home');if(!localStorage.getItem('fitted')) lead('home-video')
+    return localStorage.setItem('fitted','1')
+  }
   go('video')
-  if(next==='youtube'){youtube=true;opened=false;return render()}
+  if(next==='youtube') return youtubeStart()
   if(navigator.userActivation.isActive) return next==='share'?share():openFile()
   render();say(next==='share'?'벽에 맞췄어요. ‘다른 창 보기’를 한 번 더 누르세요':'벽에 맞췄어요. ‘내 영상 파일 열기’를 한 번 더 누르세요')
 }
@@ -474,6 +525,9 @@ const player=media(video,t=>{
   dim=black;say('');wake();render()
 },value=>{
   input=value;dim=false
+  if(!value){palGone();palTried=null}
+  if(!value&&tube){const t=tube;tube=null;tubeAt={view:'offline'};t.stop()}
+  if(!value&&at==='video') who=null
   if(!value) document.body.classList.remove('quiet')
   aim();render()
 })
@@ -521,8 +575,50 @@ async function share(){
   video.srcObject.getVideoTracks()[0].addEventListener('ended',()=>{say('비추던 창이 닫혔어요.');render()})
   say(tube?'유튜브 창에서 영상을 고르고 F를 누르면 영상만 벽에 가득 차요':'고른 창을 비추고 있어요. 그 창을 최소화하지는 마세요');render()
 }
+/* 유튜브를 조이스틱으로 보기. 전용 크롬의 유튜브 창을 tube.js가 조종하고, 여기서는 그 화면을 벽에 펴고 단추를 넘긴다.
+   전용 크롬이 아니면 start()가 false라서 아래의 옛 방식(창 공유)으로 간다. */
+let tube=null,tubeAt={view:'offline'},tubeTry=null
+const tubeTold=()=>said||tubeAt.message||tubeAt.title||'유튜브를 보고 있어요'
+const openTV=()=>tubeTry??=(async()=>{
+  const make=(await import('./tube.js').catch(()=>null))?.createTube;if(!make) return false
+  say('유튜브를 여는 중이에요');let ended=false
+  const mine=make({onState:s=>{
+    tubeAt=s;if(s.view==='offline'){ended=true;if(tube===mine){player.stop();if(s.message) say(s.message)}return}
+    // 메뉴를 열어 둔 사이에 다음 영상이 저절로 시작되면 그것도 멈춰 둔다
+    if(tube===mine&&who&&s.view==='watch'&&s.playing&&!pausedFilm){pausedFilm=true;mine.input('pause')}
+    tubeHint();if(at==='video') render()
+  }})
+  try{
+    if(await mine.start()===false||ended) return false
+    if(at!=='video'){mine.stop();return true} // 여는 사이에 다른 화면으로 갔다
+    await player.start(null,false,{stream:mine.stream});tube=mine;tubeSeen='';say('');tubeHint();render();return true
+  }catch(e){mine.stop();throw e}finally{if(!tube) say('')}
+})().finally(()=>{tubeTry=null})
+// 볼 때 쓰는 단추. 들어갈 때 벽 아래쪽에 5초쯤 비추고, 다음부터는 메뉴의 조작 보기에서 본다.
+const TUBE={loading:['동그라미 뒤로','Esc 뒤로'],list:['X 보기, 세모 검색, 동그라미 뒤로','Enter 보기, / 검색, Esc 뒤로'],search:['십자키로 글자를 고르고 X, 세모 검색, 동그라미 뒤로','글자를 치고 Enter, Esc 뒤로'],
+  watch:['X 멈춤, ← → 10초, 네모 자막, SHARE 캐릭터$, 동그라미 뒤로','Enter 멈춤, ← → 10초, P 캐릭터$, Esc 뒤로'],ask:['X로 골라요. 동그라미 뒤로','Enter로 골라요. Esc 뒤로'],lost:['연결을 기다리고 있어요. 동그라미 뒤로','연결을 기다리고 있어요. Esc 뒤로']}
+const tubeKeys=()=>(/^X로 검색|X로 다시 찾기$/.test(tubeAt.message)?['X 검색, 동그라미 뒤로','Enter 검색, Esc 뒤로']:TUBE[tubeAt.view])?.[+!remote.pad().connected].replace('$',pal||localStorage.getItem('stay')==='1'?' 움직이기(길게 숨기기)':' 부르기')||''
+let tubeSeen=''
+function tubeHint(){
+  if(!tube||at!=='video'||tubeAt.view===tubeSeen||!/list|search|watch/.test(tubeAt.view)) return
+  tubeSeen=tubeAt.view;wake();if(guideOn()&&!pal?.on) palSay(tubeKeys(),5,930)
+}
+function padTube(p){
+  const names=padButtons(),hit=n=>names.includes(n)&&!before.includes(n);if(p.options) return visit('pause')()
+  const go=p.confirm?'ok':p.back?'back':['up','down','left','right'].find(k=>p[k])||(hit('triangle')?'search':hit('square')?'captions':hit('r1')&&performance.now()-palOff>700?'next':'')
+  before=names;if(go) tubeSend(go,p.again&&!!p[go])
+}
+// 누르고 있어서 이어진 이동(again)은 목록과 자판에서만, 앞의 것이 끝난 다음에 보낸다. 밀려 쌓이면 손을 놓아도 계속 움직인다.
+let sending=0,palOff=-1e9 // palOff: 조이스틱이 캐릭터에게서 영상으로 돌아온 때. 빛을 던지던 R1이 다음 영상으로 넘기지 않게 잠깐 막는다
+function tubeSend(key,again){
+  if(again&&(sending||!/list|search/.test(tubeAt.view))) return
+  sending++;Promise.resolve(tube.input(key,again)).catch(()=>{}).finally(()=>{sending--})
+}
 async function youtubeStart(){
   if(!await need('youtube')) return
+  if(at!=='video') go('video')
+  if(setup&&!sessionStorage.getItem('tube-old')) return location.assign('setup.html')
+  if(await openTV()||at!=='video') return
   go('video');youtube=true;opened=false;player.stop()
   // 해 본 사람은 안내를 다시 넘기지 않게 바로 연다. 안내는 유튜브 창 옆에 그대로 보인다.
   if(localStorage.getItem('tube')&&navigator.userActivation.isActive) openTube()
@@ -545,8 +641,9 @@ video.ontimeupdate=()=>{
 video.onplay=video.onpause=video.onended=()=>at==='video'&&render()
 
 /* 비추기 창 */
-let opening=null
-const openWall=()=>opening??=(async()=>{
+let opening=null,bye=false // bye: 끝내는 중
+const openWall=()=>{if(!opening){opening=raising();if(at==='home') render()}return opening}
+const raising=async()=>{
   try{
     if(!connected()){win=await openBeam();win.addEventListener('resize',resized)}
     if(place!=='real') await usePlace('real')
@@ -555,13 +652,16 @@ const openWall=()=>opening??=(async()=>{
     if(at==='play'&&!game) enter()
     say('')
     render()
-  }finally{opening=null}
-})()
+  }catch(e){opening=null;if(at==='home') render();throw e}finally{opening=null}
+}
 // 프로젝터가 잡혀 있으면 묻지 않고 창을 띄운다. 크롬이 막으면 다음에 아무 데나 누를 때 띄운다.
 async function relay(){win?.close();win=null;here=false;await raise()}
-const reach=()=>{if(place==='real'&&screen.isExtended&&!connected()) raise().catch(()=>{})}
+const reach=()=>{if(!bye&&place==='real'&&screen.isExtended&&!connected()) raise().catch(()=>{})}
 async function raise(){await openWall();if(strayed=astray()) return at==='fix'?render():go('home');if(connected()&&(at==='home'||at==='measure')&&screen.isExtended&&(link?.state==='open'||(!wall&&!localStorage.getItem('plain')))) shoot()}
 /* 프로젝터 찾기. 꽂혔는데 복제나 PC 전용이면 한 번 스스로 확장으로 바꾼다. */
+// 유튜브 리모컨(extension 폴더의 확장)이 있으면 프로젝터 창도 그것이 옮겨 주므로 크롬의 허락을 말하지 않는다.
+let ours=false,setup=false // setup: 전용 크롬인데 리모컨이 아직 없다
+handsReady.then(async r=>{ours=r;if(!ours) setup=!!(await fetch('/api/browser/setup',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(r=>r.json()).catch(()=>({}))).ok;if(at) render()})
 let plugged=false,widened=false,down=false
 async function seek(force){
   if(screen.isExtended||document.hidden) return
@@ -618,25 +718,28 @@ async function settle(){
 const roomKey=()=>[place,JSON.stringify(decor.items),String(wall?.map.pos)].join('|')
 function leave(){
   if(!game||mode.id==='free'||game.over) return game?.quit()
-  game.pause(true);game.room=roomKey();who='pause'
+  game.pause(true);game.room=roomKey()
 }
 function go(next){
+  const from=at;who=null;pausedFilm=false;if(next!==at) said='' // 앞 화면에서 한 말은 두고 간다
   if(at==='video'&&next!=='video') video.pause() // 공유는 이어 두되, 안 보이는 영상은 그리지 않는다
   if(next!=='video') document.body.classList.remove('quiet')
   if(next!==at){draft=picked=tip=face=null;tray='';adding=false;zoom=1;fine=false;if(at==='play') leave();if(next==='play'&&game&&game.room!==roomKey()) game.quit()}
-  if(next!=='video') youtube=false
+  if(next!=='video'){palGone();youtube=false;if(tube) player.stop()}
   if(next!=='measure'&&next!=='video') wanted=''
   if(next!=='measure'){endShoot();raw=false}
   if(next!=='fix') focusing=false
   at=next;if(next==='video'&&video.srcObject) video.play().catch(()=>{})
   if(location.hash.slice(1)!==next) history.pushState(null,'','#'+next)
-  aim();if(next==='play'&&ready()&&!game) enter()
-  render()
+  aim();if(next==='play'&&ready()) game?game.pause(false):enter()
+  if(from!==next&&next==='home') kept.home='home-'+from
+  render();if(next!=='play'&&boardOn()) lead(kept[next])
 }
 let work=null
 // 옆 벽이 물러나는 동안 바닥 선도 함께 다시 긋는다.
 function glide(until){planes();if(performance.now()<until) requestAnimationFrame(()=>glide(until))}
 function render(){
+  fresh=false
   document.body.dataset.at=at
   const near=at==='measure'||at==='fix'||at==='decor'||at==='play'||(at==='video'&&(!!input||youtube))
   document.body.classList.toggle('work',near)
@@ -645,16 +748,21 @@ function render(){
   work=near
   const menu=el('menu')
   if(!menu.children.length){
-    menu.append(html('<b>빔control</b>'),...SCREENS.map(([id,name])=>button('go-'+id,name,()=>{say('');go(id)},'')))
+    menu.append(html('<b>빔control</b>'),...SCREENS.map(([id,name])=>button('go-'+id,name,()=>{say('');go(id)},'')),button('go-options','옵션',visit('opts')))
     menu.querySelectorAll('button').forEach(b=>b.className='')
   }
-  menu.querySelectorAll('button').forEach((b,i)=>SCREENS[i][0]===at?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'))
+  menu.querySelectorAll('button').forEach((b,i)=>SCREENS[i]?.[0]===at?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'))
+  el('menu').inert=!!who;document.body.classList.toggle('menuing',!!who)
   el('status').textContent=said||factLine()
   stage.classList.toggle('aim',!!draft)
   const aside=at!=='video'&&!!video.srcObject;el('sharing').hidden=!aside;document.body.classList.toggle('sharing',aside)
   if(aside&&!el('sharing').children.length) el('sharing').append(html('<span>다른 창을 공유하고 있어요</span>'),button('unshare','공유 끄기',()=>{player.stop();youtube=false;render()}))
-  screens[at]();lineUp()
+  if(who&&(at!=='play'||ready())) menus();else screens[at]()
+  lineUp()
+  if(remote.pad().connected&&byMenu()&&!padList().includes(document.activeElement)){document.body.classList.add('padnav');lead(kept[who||at])}
 }
+// 조이스틱이 단추를 고르는 화면인지. 놀이, 영상, 점 옮기기에서는 다른 일을 한다.
+const byMenu=()=>!!who||!(at==='play'&&game||at==='video'&&input||at==='measure'&&fine&&wall&&!busy&&!shooting||at==='decor'&&ready()&&(draft||holding()&&act==='fit'&&doomed!==picked))
 function lineUp(){
   const old=document.activeElement?.dataset?.id,had=el('points').contains(document.activeElement),box=[]
   const seg=(pts,cls='')=>pts.length>1?`<path class="${cls}" d="M${pts.map(p=>toStage(p).join(' ')).join('L')}"/>`:'',shape=({kind,pts,faces},cls)=>edges(kind,pts,false,faces).map(l=>seg(l,cls)).join('')
@@ -717,20 +825,25 @@ function screenHandles(){
 function panel(cls,...nodes){el('panel').onscroll=null;nodes=nodes.filter(Boolean);const p=el('panel');p.hidden=!nodes.length;p.className=cls;put(p,...nodes)}
 
 const watch=()=>[
-  row('youtube','유튜브 보기','PC에 영상이 없어도 돼요',youtubeStart,'big'),
+  row('youtube','유튜브 보기','PC에 영상이 없어도 돼요',youtubeStart),
   recent&&row('resume',recent.name+' 이어 보기',clock(recent.time)+'부터',resume),
   row('share','다른 창 보기','열어 둔 프로그램',()=>{youtube=false;return share()}),
   row('file','내 영상 파일 열기','사진도 돼요',openFile)
 ]
+// 처음 화면은 이어지기 전이나 뒤나 같은 차례다. 새 화면은 SCREENS에 더하면 여기와 벽에 함께 나온다.
+const HOME={video:()=>'유튜브, 내 영상',decor:()=>'물건에 그림을 입혀요',play:()=>game?.paused?`하던 ${nameOf(mode.id)[0]} 이어 하기`:'캐릭터가 방을 돌아다녀요',measure:()=>place!=='real'?'':!wall?'아직 안 맞췄어요':odd()?'다시 맞추세요':'',fix:()=>''}
+const homeRows=()=>rows(...SCREENS.slice(1).map(([id,name])=>row('home-'+id,name,HOME[id](),()=>{say('');go(id)})),row('home-options','옵션','소리, 진동, 캐릭터',visit('opts')),row('home-quit','끝내기','',()=>{
+  doubt={title:'빔control을 끝낼까요?',keep:'계속 쓰기',label:'끝내기',from:null,fn(){bye=true;sessionStorage.setItem('bye','1');location.replace('bye.html')}};visit('sure')()
+}))
 const toVirtual=label=>button('virtual',label,async()=>{win?.close();win=null;await usePlace('virtual');say('');go('home')})
 const screens={
   home(){
     const real=place==='real'
     if(astray()) return stray()
     if(!connected()&&(real||!screen.isExtended)) return waiting(real)
-    panel('',html(`<h1>이 벽에 뭘 볼까요?</h1>`),rows(...watch()))
+    panel('menu',html(`<h1>무엇을 할까요?</h1>`),homeRows())
     put(el('floor'),
-      real&&button('photo-fit',wall?'사진으로 다시 맞추기':'사진 한 장으로 평평하게',shoot,wall&&!odd()?'':'main'),
+      real&&(!wall||odd())&&button('photo-fit',wall?'사진으로 다시 맞추기':'사진 한 장으로 평평하게',shoot,'main'),
       real?toVirtual('가상 방에서 보기'):button('real','벽에 띄우기',raise),
       padView(true))
   },
@@ -755,13 +868,14 @@ const screens={
     const f=el('floor')
     if(!input&&youtube){
       panel('guide',html('<h1>유튜브를 벽에 이어요</h1>'),html(`<ol><li${opened?'':' class="now"'}>‘유튜브 열기’를 누르면 옆에 유튜브 창이 떠요.</li><li${opened?' class="now"':''}>여기서 ‘유튜브 고르기’를 누르고 YouTube, ‘공유’를 차례로 눌러요.</li><li>유튜브 창에서 영상을 고르고 <b>F</b>를 누르면 영상만 벽에 나와요.</li></ol>`),html(`<svg viewBox="0 0 420 230" role="img" aria-label="탭 목록에서 유튜브를 누르고 공유를 누르는 그림"><rect width="420" height="230" rx="8" fill="#122020"/><g fill="#4b5a52"><rect x="20" y="24" width="70" height="11" rx="5"/><rect x="118" y="24" width="50" height="11" rx="5"/><rect x="196" y="24" width="86" height="11" rx="5"/><rect x="50" y="64" width="112" height="9" rx="4"/><rect x="50" y="132" width="128" height="9" rx="4"/><rect x="50" y="160" width="86" height="9" rx="4"/><rect x="20" y="60" width="17" height="17" rx="3"/><rect x="20" y="128" width="17" height="17" rx="3"/><rect x="20" y="156" width="17" height="17" rx="3"/><rect x="232" y="56" width="168" height="112" rx="4"/></g><rect x="20" y="41" width="70" height="3" fill="#f6ddb0"/><rect x="12" y="86" width="204" height="34" rx="4" fill="#f6ddb0"/><rect x="20" y="95" width="17" height="16" rx="3" fill="#c4664f"/><path d="M26 99l7 4-7 4Z" fill="#f6ddb0"/><text x="48" y="109" font-size="16" fill="#33230d">YouTube</text><rect x="308" y="186" width="92" height="30" rx="4" fill="#f6ddb0"/><text x="354" y="207" font-size="16" text-anchor="middle" fill="#33230d">공유</text></svg>`))
-      return put(f,opened?button('take','유튜브 고르기',share,'main'):button('open','유튜브 열기',openTube,'main'),opened&&button('open','다시 열기',openTube),button('back','다른 것 보기',()=>{youtube=false;render()}),null)
+      return put(f,opened?button('take','유튜브 고르기',share,'main'):button('open','유튜브 열기',openTube,'main'),opened&&button('open','다시 열기',openTube),setup&&button('setup','조이스틱으로 보기 준비',()=>location.assign('setup.html')),button('back','다른 것 보기',()=>{youtube=false;render()}),null)
     }
     if(!input){
-      panel('',html('<h1>뭘 볼까요?</h1>'),rows(...watch()))
+      panel('menu',html('<h1>뭘 볼까요?</h1>'),rows(...watch()))
       return put(f,place==='real'&&!connected()&&button('wall','벽에 화면 띄우기',openWall))
     }
     panel('')
+    if(tube) return put(f,todo(''),button('menu','메뉴',visit('pause')),html(`<p class="hint">${tubeKeys()}</p>`)),f.querySelector('.todo').textContent=tubeTold()
     const film=input===video&&!video.srcObject,stop=button('other',film||input!==video?'다른 영상':'그만 비추기',()=>{player.stop();youtube=false;say('');render()})
     const both=wall?[pick('avoid','물건 피하기'),pick('full','벽 가득')]:[] // 맞추지 않은 벽은 어디에 물건이 있는지 모른다
     if(dim) return put(f,todo('검은 화면만 들어와요. 영상을 틀었는지 보세요'),input===video&&video.srcObject?button('switch','다른 창 고르기',share,'main'):null,stop,html('<p class="hint">넷플릭스처럼 막아 둔 영상은 못 비춰요</p>'))
@@ -769,8 +883,8 @@ const screens={
     const seek=html(`<label class="grow"><input type="range" data-id="seek" aria-label="볼 곳" min="0" max="${video.duration||0}" step="1"><span data-id="clock"></span></label>`)
     seek.firstElementChild.value=video.currentTime;seek.firstElementChild.oninput=e=>{video.currentTime=e.target.value}
     seek.lastElementChild.textContent=clock(video.currentTime)+' / '+clock(video.duration)
-    const sound=html('<label>소리<input type="range" data-id="sound" min="0" max="1" step=".05" style="width:6rem"></label>')
-    sound.lastElementChild.value=video.volume;sound.lastElementChild.oninput=e=>{video.volume=e.target.value}
+    const sound=html('<label>소리<input type="range" data-id="sound" min="0" max="5" step="1" style="width:6rem"></label>')
+    sound.lastElementChild.value=volume();sound.lastElementChild.oninput=e=>setVolume(+e.target.value)
     put(f,button('play',video.ended?'처음부터 보기':video.paused?'이어 보기':'멈추기',()=>video.paused?video.play():video.pause(),'main'),seek,sound,...both,stop)
   },
   decor(){
@@ -781,20 +895,21 @@ const screens={
       const {kind,pts}=draft,steps=KINDS[kind].steps,n=pts.length,free=!!KINDS[kind].min
       return put(f,todo(free?`${kind==='mask'?'가릴 곳의 ':''}모서리를 차례로 누르세요 (${n}개)`:`벽에서 ${steps[n]}${/끝$/.test(steps[n])?'을':' 모서리를'} 누르세요 (${n+1}/${steps.length})`),
         free&&n>=3&&button('close','모양 닫기',finish,'main'),undo,button('pin','십자 자리에 찍기',pin),button('quit','그만두기',()=>{draft=null;render()}),
-        html(`<p class="hint">${pad?'스틱과 십자키로 옮기고 X로 찍어요':'방향키는 한 칸, Shift와 함께면 크게'}</p>`))
+        html(`<p class="hint">${pad?'스틱으로 옮기고 X로 찍어요, 동그라미 되돌리기'+(free&&n>=3?', 네모로 끝내기':''):'방향키는 한 칸, Shift와 함께면 크게'}</p>`))
     }
-    const item=holding(),gone=item&&button('delete','지우기',()=>{decor.remove(item.id);picked=tip=face=null;saveDecor();render()})
+    const item=holding(),gone=item&&button('delete','지우기',()=>{doomed=item.id;render()})
+    if(item&&doomed===item.id) return put(f,todo(`이 ${KINDS[item.kind].name}, 지울까요?`),button('keep','그대로 두기',()=>{doomed=null;render()},'main'),button('delete-yes','지우기',()=>{decor.remove(item.id);doomed=picked=tip=face=null;saveDecor();render()}))
     if(item&&act==='fit') return put(f,todo('비친 모눈의 꼭짓점을 물건에 맞추세요'),
       button('next',item.kind==='mask'?'다 맞췄어요':'다음: 입히기',()=>{adding=false;tip=null;zoom=1;say('');if(item.kind==='mask') picked=null;else{act='wear';if(!item.skin&&!sceneOf(item)&&!item.faces?.some(f=>f.skin)){decor.look(item.id,{skin:'wrap'},{more:true});saveDecor()}}render()},'main'),undo,
       rims(item,viewRatio()).length>0&&button('extend',adding?'그만 붙이기':'면 덧붙이기',()=>{adding=!adding;render()},'',{ariaPressed:adding}),
       button('zoom',zoom>1?(zoom>2?'전체 보기':'더 크게 보기'):'크게 보기',()=>{zoom=zoom>=4?1:zoom*2;render()}),gone,
-      html(`<p class="hint">${pad?'X 다음 점, 세모 면 붙이기, L1 R1 크기':'방향키 한 칸, Shift 크게'}</p>`))
+      html(`<p class="hint">${pad?`스틱으로 옮기고 X 다음 점, ${item.kind==='mask'?'네모 다 맞췄어요':'네모로 넘어가서 입히기'}, 세모 면 붙이기`:'방향키 한 칸, Shift 크게'}</p>`))
     if(item){
       wardrobe(item)
       const k=decor.items.indexOf(item)
       return put(f,button('done','다 됐어요',()=>{picked=tip=face=null;brief('저절로 저장했어요');render()},'main'),undo,!!item.pts.length&&button('refit','모양 맞추기',()=>{act='fit';tip=0;render()}),
         k<decor.items.length-1&&button('front','앞으로',()=>{decor.order(item.id,1);saveDecor();render()}),k>0&&button('rear','뒤로',()=>{decor.order(item.id,-1);saveDecor();render()}),gone,
-        html(`<p class="hint">${pad?'L1 R1로 바꿔 입혀요':'고르면 바로 입혀져요'}</p>`))
+        html(`<p class="hint">${pad?'L1 R1로 바꿔 입히고, 동그라미로 끝내요':'고르면 바로 입혀져요'}</p>`))
     }
     if(tray==='mood') return put(f,todo('어떤 방으로 바꿀까요?'),...MOODS.map(m=>button('mood-'+m.id,m.name,()=>{decor.dress(m.scenes,MOOD_SKIN[m.id]||'flow');saveDecor();render()})),undo,button('close','다 골랐어요',()=>{tray='';render()},'main'))
     const virtual=place==='virtual'&&!decor.items.length
@@ -802,37 +917,32 @@ const screens={
       shapes()
       return put(f,todo('물건을 닮은 모양을 고르세요'),decor.items.length||place==='virtual'?button('close','돌아가기',()=>{tray='';render()}):decor.canUndo&&undo)
     }
-    if(virtual) return put(f,todo('벽에서 물건을 눌러 보세요'),button('demo','예시로 채워 보기',()=>{fillDemo();render()},'main'),button('add','모양 고르기',()=>{tray='add';render()}),decor.canUndo&&undo)
-    put(f,todo('벽에서 물건을 눌러 고쳐요'),button('add','물건 더하기',()=>{tray='add';render()}),button('mood','방 분위기 바꾸기',()=>{tray='mood';render()}),undo,button('toplay','놀이로 가기',()=>go('play'),'main end'))
+    if(virtual) return put(f,todo(pad?'예시로 채우거나 모양을 골라 보세요':'벽에서 물건을 눌러 보세요'),button('demo','예시로 채워 보기',()=>{fillDemo();render()},'main'),button('add','모양 고르기',()=>{tray='add';render();lead('add-frame')}),decor.canUndo&&undo)
+    put(f,todo(pad?'십자키를 위로 올려 물건을 고르고 X로 고쳐요':'벽에서 물건을 눌러 고쳐요'),button('add','물건 더하기',()=>{tray='add';render();lead('add-frame')}),button('mood','방 분위기 바꾸기',()=>{tray='mood';render()}),undo,button('toplay','놀이로 가기',()=>go('play'),'main end'))
   },
   fix(){
-    const lost=astray(),on=connected()&&!lost,pad=remote.pad(),f=el('floor'),{level}=power
+    const lost=astray(),on=connected()&&!lost,pad=remote.pad(),f=el('floor')
     if(focusing) {panel('');return put(f,todo('프로젝터의 초점 고리를 돌려 글자가 또렷해지게 하세요'),button('focus-done','또렷해졌어요',()=>{focusing=false;aim();render()},'main'))}
     const line=(good,name,text,...fix)=>{const li=html(`<li class="${good?'good':''}"><b>${name}</b><p></p></li>`);li.querySelector('p').textContent=text;li.append(...fix.filter(Boolean));return li}
     const list=html('<ul class="checks"></ul>');list.append(
-      line(on,'프로젝터',on?'벽에 나오고 있어요. 흐리면 초점을 맞추세요':lost?(barred?'노트북에 떠 있어요. 주소창 왼쪽 그림에서 ‘창 관리’를 켜고 다시 띄우세요':'노트북에 떠 있어요. 다시 띄우고 크롬이 물으면 ‘허용’을 누르세요'):place==='real'||screen.isExtended?'찾았어요. 아직 벽에 띄우지 않았어요':plugged?'꽂혔지만 노트북과 같은 화면만 나와요':'보이지 않아요. 선을 끝까지 꽂고 프로젝터를 켜세요',
+      line(on,'프로젝터',on?'벽에 나오고 있어요. 흐리면 초점을 맞추세요':lost?(ours?'노트북에 떠 있어요. 다시 띄우세요':barred?'노트북에 떠 있어요. 주소창 왼쪽 그림에서 ‘창 관리’를 켜고 다시 띄우세요':'노트북에 떠 있어요. 다시 띄우고 크롬이 물으면 ‘허용’을 누르세요'):place==='real'||screen.isExtended?'찾았어요. 아직 벽에 띄우지 않았어요':plugged?'꽂혔지만 노트북과 같은 화면만 나와요':'보이지 않아요. 선을 끝까지 꽂고 프로젝터를 켜세요',
         lost?button('relay','다시 띄우기',relay):on?button('focus','초점 맞추기',()=>{focusing=true;aim();render()}):place==='real'||screen.isExtended?button('fix-wall','벽에 띄우기',async()=>{await raise();if(at==='fix') render()}):button('fix-seek',plugged?'화면 나누기':'다시 찾기',async()=>{await seek(true);await wait(1500);if(!screen.isExtended) say(plugged?'화면을 나누라고 윈도우에 알렸어요. 잠깐 기다려 주세요':'아직 안 보여요. 선과 프로젝터의 전원을 보고, 프로젝터 입력을 HDMI로 바꾸세요')})),
       line(place!=='real'||(wall&&!wall.flat&&!odd()),'벽 맞춤',place!=='real'?'가상 방은 저절로 맞춰져요':!wall?'아직 맞추지 않았어요':odd()?'맞출 때와 화면 모양이 달라요. 다시 맞추세요':wall.flat?'손으로만 맞췄어요':sure?'맞췄어요. 프로젝터나 자리를 옮겼으면 다시 맞추세요':'지난번 맞춤을 쓰고 있어요. 프로젝터를 옮겼으면 다시 맞추세요',place==='real'&&button('fix-fit',wall?'다시 맞추기':'맞추기',shoot)),
       line(phoneOk===true,'휴대폰',phoneOk===null?'QR로 이어서 사진을 받아요':phoneOk==='wait'?'보고 있어요':phoneOk===true?'이을 수 있어요. 휴대폰도 같은 와이파이여야 해요':phoneOk,button('fix-phone','확인하기',async()=>{
         phoneOk='wait';render();const got=await tell('phone/start').catch(()=>({}));if(!link) tell('phone/stop').catch(()=>{})
         phoneOk=got.url?true:got.message||!await alive()&&OFF||'이을 수 없어요. 사진을 직접 넣어 맞추세요';if(at==='fix') render()},'',{disabled:phoneOk==='wait'})),
-      line(pad.connected,'조이스틱',pad.connected?pad.name+' 연결됨'+(level===null?'':`, 배터리 ${level}%${level<=20&&!power.charging?'. 충전해 주세요':''}`):'선을 꽂거나 블루투스로 잇고 아무 단추나 누르세요. 없으면 자판으로 해도 돼요',
-        pad.connected&&button('fix-rumble','떨어 보기',()=>remote.rumble?.(.6,300)),pad.connected&&level===null&&!asking&&battery.supported()&&button('battery','배터리 보기',askBattery)),
+      line(pad.connected,'조이스틱',pad.connected?pad.name+' 연결됨. '+(charge().help||charge().text):'선을 꽂거나 블루투스로 잇고 아무 단추나 누르세요. 없으면 자판으로 해도 돼요',
+        pad.connected&&button('fix-rumble','떨어 보기',()=>remote.rumble?.(.6,300)),charge()?.fix&&button(...charge().fix)),
       line(heard,'소리',heard?'소리가 났어요. 다른 데서 났으면 작업 표시줄의 소리 그림에서 나올 곳을 고르세요':'눌러서 어디서 소리가 나는지 들어 보세요',button('fix-sound','소리 내 보기',beep)))
     panel('half fix',html('<h1>무엇이 안 되나요?</h1>'),list)
     put(f,button('home','처음으로',()=>go('home'),'main'),padView(false))
   },
   play(){
     if(!ready()){panel('');return put(el('floor'),...notYet('play'))}
-    if(who) return menus()
     panel('')
     put(el('floor'),
-      place==='virtual'&&!decor.items.length&&button('demo','예시로 채워 보기',()=>{fillDemo();enter()},'main'),
       ...(mode.id==='free'||!game?[]:game.over?[todo(plain(game.over.title+(game.over.line?'. '+game.over.line:''))),button('again','한 번 더',()=>playMode(mode.id,mode.options),'main')]:[html('<p class="todo" data-id="hud"></p>')]),
-      mode.id!=='free'&&button('free','그만하기',()=>playMode('free')),
-      button('modes','놀이 바꾸기',visit('modes')),
-      mode.id==='free'&&button('who','캐릭터 바꾸기',visit('pick')),button('help','조작 보기',visit('help')),mode.id==='free'&&button('todecor','공간 꾸미기',()=>go('decor')),
-      mode.id==='free'&&remote.pad().connected&&battery.supported()&&power.level===null&&!asking&&button('battery','배터리 보기',askBattery),
+      button('menu','메뉴',visit('pause')),
       padView(mode.id==='free'))
     if(game&&!game.over) hud(game.hud()||{})
   }
@@ -857,14 +967,15 @@ const first=to=>button('measure','벽에 맞추기',()=>{go('measure');wanted=to
 // 프로젝터가 이어지기 전의 첫 화면. 할 일은 하나만 크게 두고, 기다리는 동안 해 볼 것을 함께 보인다.
 function stray(){
   strayed=true
-  panel('',html('<h1>화면이 아직 노트북에 있어요</h1>'),html(`<p>${barred?'크롬 허락이 막혀 있어요. 주소창 왼쪽 그림을 누르고 ‘창 관리’를 켠 다음 ‘다시 띄우기’를 누르세요.':'‘다시 띄우기’를 누르고, 크롬이 물으면 ‘허용’을 누르세요.'}</p>`),
+  panel('',html('<h1>화면이 아직 노트북에 있어요</h1>'),html(`<p>${ours?'‘다시 띄우기’를 누르면 프로젝터로 보내요.':barred?'크롬 허락이 막혀 있어요. 주소창 왼쪽 그림을 누르고 ‘창 관리’를 켠 다음 ‘다시 띄우기’를 누르세요.':'‘다시 띄우기’를 누르고, 크롬이 물으면 ‘허용’을 누르세요.'}</p>`),
     rows(row('relay','다시 띄우기','프로젝터로 보내요',relay,'big')),html('<p>안 되면 새로 뜬 검은 창을 누르고 Windows 키와 Shift를 누른 채 → 를 누르세요. 창이 프로젝터로 넘어가면 저절로 이어져요.</p>'))
   put(el('floor'),button('here','노트북에 띄운 채로 쓰기',()=>{here=true;render()}),toVirtual('가상 방에서 보기'),padView(true))
 }
 function waiting(found){
-  panel('',html(`<h1>${found?'프로젝터를 찾았어요':'프로젝터 선을 꽂아 주세요'}</h1>`),
-    found?rows(row('wall','벽에 화면 띄우기',localStorage.getItem('raised')?'':'크롬이 물으면 ‘허용’을 누르세요',raise,'big')):html(`<p>${down?OFF:plugged?'선은 꽂혔어요. 화면을 나누고 있어요.':'꽂고 프로젝터를 켜면 저절로 찾아요. 기다리는 동안 이 방에서 먼저 해 볼 수 있어요.'}</p>`),
-    rows(row('try-play','놀이 해 보기','캐릭터가 방을 돌아다녀요',()=>go('play')),row('try-decor','꾸미기 해 보기','물건에 그림을 입혀요',()=>go('decor')),row('try-video','영상 보기','',()=>go('video'))))
+  if(found&&opening){panel('menu',html('<h1>벽에 띄우는 중이에요</h1>'));return put(el('floor'),padView(true))} // 곧 바뀔 단추를 보이면 그 사이 누른 X가 묻힌다
+  panel('menu',html(`<h1>${found?'프로젝터를 찾았어요':'프로젝터 선을 꽂아 주세요'}</h1>`),
+    found?rows(row('wall','벽에 화면 띄우기',ours||localStorage.getItem('raised')?'':'크롬이 물으면 ‘허용’을 누르세요',raise,'big')):html(`<p>${down?OFF:plugged?'선은 꽂혔어요. 화면을 나누고 있어요.':'꽂고 켜면 저절로 찾아요. 그동안 이 방에서 먼저 해 볼 수 있어요.'}</p>`),
+    homeRows())
   put(el('floor'),!found&&button('go-fix-now','꽂았는데 안 돼요',()=>go('fix')),found&&toVirtual('가상 방에서 보기'),padView(true))
 }
 function pick(mode,name){
@@ -901,7 +1012,7 @@ function steps(f){
   put(f,read?todo('사진을 읽는 중이에요'):button('choose','사진 고르기',picking,'main'),!read&&button('phone','휴대폰으로 찍기',()=>join()),stop,skip)
 }
 /* 꾸미기: 모양 고르기, 꼭짓점 맞추기, 입힐 것 고르기 */
-const SHAPES={corner:'M16 24L60 12L104 24V66L60 78L16 66ZM60 12V78',box:'M22 30H74V76H22ZM22 30L44 14H96L74 30M96 14V58L74 76',frame:'M18 18H102V72H18Z',round:'M60 12A33 33 0 1 1 59.9 12Z',free:'M24 30L58 12L98 28L88 70L40 76Z',shelf:'M12 44H108V52H12Z',window:'M18 12H102V78H18ZM30 24H90V66H30Z',wall:'M6 8H114V82H6Z',mask:'M24 30L58 12L98 28L88 70L40 76Z'}
+const SHAPES={frame:'M18 18H102V72H18Z',corner:'M16 24L60 12L104 24V66L60 78L16 66ZM60 12V78',box:'M22 30H74V76H22ZM22 30L44 14H96L74 30M96 14V58L74 76',round:'M60 12A33 33 0 1 1 59.9 12Z',free:'M24 30L58 12L98 28L88 70L40 76Z',shelf:'M12 44H108V52H12Z',window:'M18 12H102V78H18ZM30 24H90V66H30Z',wall:'M6 8H114V82H6Z',mask:'M24 30L58 12L98 28L88 70L40 76Z'}
 const SHAPE_NAME={corner:['두 면 모서리','벽 모퉁이, 기둥'],box:['상자','앞면과 옆면'],frame:['네모','액자, 문, 책'],round:['둥근 것','시계, 접시'],free:['자유 모양','점을 찍어 그려요'],shelf:['선반','윗선만 찍어요'],window:['창틀','바깥과 안쪽'],wall:['벽 전체','배경으로 깔아요'],mask:['가리기','빛이 닿지 않게 해요']}
 function shapes(){
   const before=place==='real'&&!decor.items.length&&(localStorage.getItem('decor-virtual')||'[]')!=='[]'
@@ -1028,13 +1139,14 @@ function shiftPoint(dx,dy){
   }
   lineUp()
 }
-/* 꾸미기에서 조이스틱: 왼쪽 스틱은 크게, 십자키는 한 칸, X는 찍기나 다음 점, 동그라미는 되돌리기 */
+/* 꾸미기에서 조이스틱: 왼쪽 스틱은 크게, 십자키는 한 칸, X는 찍기나 다음 점, 네모는 다음 단계, 동그라미는 되돌리기 */
 let padLast=0,heldAt=0,before=[]
 function padDecor(p){
-  const t=performance.now(),dt=Math.min(.05,(t-padLast)/1000),names=padButtons(),hit=n=>names.includes(n)&&!before.includes(n),L=hit('l1'),R=hit('r1')
+  const t=performance.now(),dt=Math.min(.05,(t-padLast)/1000),names=padButtons(),was=before,hit=n=>names.includes(n)&&!was.includes(n),L=hit('l1'),R=hit('r1')
   padLast=t;before=names
   const item=holding(),press=id=>el('floor').querySelector(`[data-id="${id}"]:not(:disabled)`)?.click()
-  if(!draft&&(!item||act==='wear')){if(item&&(L||R)) return turnScene(R?1:-1);if(item&&(p.back||p.options)) return press('done');return padMenu(p)}
+  if(!draft&&(!item||act==='wear')){if(item&&doomed!==item.id&&(L||R)) return turnScene(R?1:-1);if(item&&p.back) return press(doomed===item.id?'keep':'done');return padMenu(p)}
+  if(doomed!==null&&doomed===item?.id) return p.back?press('keep'):padMenu(p)
   const g=[...navigator.getGamepads?.()||[]].find(Boolean),curve=v=>Math.abs(v)<.18?0:Math.sign(v)*((Math.abs(v)-.18)/.82)**2,sx=curve(g?.axes[0]||0),sy=curve(g?.axes[1]||0)
   if(sx||sy) shiftPoint(sx*dt*.42/cell()/zoom,sy*dt*.42/cell()/zoom)
   const d=padDir(g);if(d.some(Boolean)){if(!heldAt||t-heldAt>380){if(!heldAt) heldAt=t;shiftPoint(...d)}}else heldAt=0
@@ -1044,19 +1156,22 @@ function padDecor(p){
     tip=((tip??-1)+1)%holding().pts.length;return render()}
   if(hit('triangle')){const e=rims(item,viewRatio()),mine=e.filter(o=>tip!==null&&[o.p,o.q].some(q=>Math.hypot(q[0]-item.pts[tip][0],q[1]-item.pts[tip][1])<1e-6));const to=(mine[0]||e[0])?.id;if(to) extend(to);return}
   if(p.back) return press('undo')
-  if(p.options) return draft?enough(draft.kind,draft.pts.length)?safely(finish)():press('quit'):press('next')
+  if(hit('square')) return draft?enough(draft.kind,draft.pts.length)&&safely(finish)():press('next')
+  if(p.options) return visit('opts')()
   if(L||R){zoom=Math.max(1,Math.min(4,R?zoom*2:zoom/2));render()}
 }
 // 모양 다듬기: 스틱과 십자키로 고른 점을 옮기고 X로 다음 점, 동그라미는 되돌리기, Options로 끝낸다.
 let pull=null
+function pinPull(){if(!pull) return;const {x,y}=pull;pull=null;bend(bent,x,y,true)}
 function padWall(p){
   const t=performance.now(),dt=Math.min(.05,(t-padLast)/1000),g=[...navigator.getGamepads?.()||[]].find(Boolean),curve=v=>Math.abs(v)<.18?0:Math.sign(v)*((Math.abs(v)-.18)/.82)**2
   padLast=t
   let x=curve(g?.axes[0]||0)*dt*.12,y=curve(g?.axes[1]||0)*dt*.12*16/9;const d=padDir(g)
   if(d.some(Boolean)){if(!heldAt||t-heldAt>380){if(!heldAt) heldAt=t;x+=d[0]*.001;y+=d[1]*.001*16/9}}else heldAt=0
   if(x||y){pull??={x:0,y:0};pull.x+=x;pull.y+=y;pull.t=t;bend(bent,pull.x,pull.y)}
-  else if(pull&&t-pull.t>250){const {x,y}=pull;pull=null;bend(bent,x,y,true)}
-  if(p.confirm&&!pull){bent=(bent+1)%grid(type).ok.length;lineUp()}
+  else if(pull&&t-pull.t>250) pinPull()
+  if(p.confirm||p.back||p.options) pinPull() // 옮기던 것은 단추를 누른 순간 정해진다
+  if(p.confirm){bent=(bent+1)%grid(type).ok.length;lineUp()}
   if(p.back) el('floor').querySelector('[data-id=undo]')?.click()
   if(p.options) safely(wallDone)()
 }
@@ -1115,6 +1230,8 @@ let entering=0
 async function enter(){
   const turn=++entering
   who=null;game?.quit()
+  // 연습용 방이 비어 있으면 보이는 물건을 밟을 수 있게 한다. 저장은 하지 않는다.
+  if(place==='virtual'&&!decor.items.length) decor.replace(demo(wall.rect))
   if(chosen!=='모리'&&!extra.length) await refresh()
   const hero=await heroOf(chosen)
   if(turn!==entering||at!=='play'||!ready()) return
@@ -1127,11 +1244,18 @@ function merge(list){
   return o
 }
 function roam(hero){
-  const low=map&&!wall.flat?floorOf(map):.985,H=1080*low,things=decor.platforms(),mood=createMood(),thing=i=>decor.items.find(d=>d.id===things[i]?.id)
-  const play=createGame({character:hero,aspect:viewRatio()/low,platforms:things.map(p=>({...p,y1:p.y1/low,y2:p.y2/low}))}),{state}=play
+  // 놀이는 자리 안에서 0~1로 논다. 벽의 물건도 그 자리로 옮겨 주고, 자리 밖의 것은 뺀다.
+  const [ax,ay,aw,ah]=playArea(wall,map),H=1080*ah/aw,into=([x,y])=>[(x-ax)/aw,(y-ay)/ah]
+  // 꾸민 물건이 하나도 없는 벽에는 종이 선반을 놓는다. 저장하지 않고, 물건을 하나라도 꾸미면 나오지 않는다.
+  const bare=!decor.items.length,room=bare?createDecor():decor;if(bare) for(const line of SHELVES) room.add('shelf',line.map(([x,y])=>[ax+x*aw,ay+y*ah]))
+  const things=room.platforms().flatMap(p=>{
+    const [a,b]=into([p.x1,p.y1]),[c,d]=into([p.x2,p.y2]),[x1,x2]=[a,c].map(x=>Math.max(0,Math.min(1,x))),y=x=>b+(d-b)*(x-a)/(c-a)
+    return x1===x2||Math.max(b,d)<0||Math.min(b,d)>1/.985?[]:[{...p,x1,x2,y1:y(x1),y2:y(x2)}]
+  }),mood=createMood(),thing=i=>decor.items.find(d=>d.id===things[i]?.id)
+  const play=createGame({character:hero,aspect:viewRatio()*aw/ah,platforms:things}),{state}=play
   const fx=createFx({aspect:state.aspect,platforms:play.platforms,sound:paperSound,rumble:(...a)=>rumbleOn()&&remote.rumble?.(...a)})
-  let inputs=[],last,running=0,note='',noteEnd=0,noteAt=0,after='',snap=false,lights=new Map(),moved=false,quiet=0,noRope=0,walking=false
-  let said='',told=new Map(),overAt=0,letUp=false,locked=false // 벽에 띄운 말, 끝난 때, 메뉴에서 누른 단추를 뗄 때까지 기다리는 중인지, 계속 달리기
+  let inputs=[],last,running=0,played=0,note='',noteEnd=0,noteAt=0,after='',snap=false,lights=new Map(),moved=false,quiet=0,noRope=0,walking=false
+  let said='',told=new Map(),overAt=0,overTop=96,count,letUp=false,locked=false // 벽에 띄운 말, 끝난 때, 메뉴에서 누른 단추를 뗄 때까지 기다리는 중인지, 계속 달리기
   const did=new Set() // 스스로 해 본 동작. 안내를 건너뛴다
   const keys=e=>{if(e.target===win?.document?.body||e.view===win) roamKey(e)}
   // 고르거나 이름을 쓰는 동안에는 자판을 놓아 준다.
@@ -1141,13 +1265,19 @@ function roam(hero){
   }
   const now=()=>performance.now()/1000
   const lessons=lesson(),lessonDone=()=>{lessons.shift();if(!lessons.length) localStorage.setItem('taught','1')}
-  // 할 일이 바뀌면 벽에도 짧게 띄운다. 같은 말은 20초 안에 되풀이하지 않고, 틀렸다는 말(now)만 바로 띄운다.
-  const wallSay=({say='',now:urgent})=>{
-    if(say===said||game.over||(!urgent&&noteEnd>now())) return
-    said=say;if(!say||(!urgent&&now()-told.get(say)<20)) return
-    told.set(say,now());game.tell(say,2.8)
+  // 할 일이 바뀌면 벽에도 짧게 띄운다. 같은 말은 한 판에 두 번까지만 하고, 오래 못 하고 있을 때(stuck)만 15초마다 다시 한다. 틀렸다는 말(now)은 바로 띄운다.
+  const wallSay=({say='',now:urgent,stuck})=>{
+    const t=told.get(say)||{n:0,at:-99},again=stuck&&now()-t.at>=15
+    if(say===said&&!again||game.over||(!urgent&&(noteEnd>now()||!guideOn()))) return
+    said=say;if(!say||!urgent&&!again&&(t.n>1||now()-t.at<20)) return
+    told.set(say,{n:t.n+1,at:now()});game.tell(say,2.8)
   }
   let run=null,shown=''
+  // 끝난 화면의 두 줄은 캐릭터와 전등을 가장 덜 가리는 높이에 둔다
+  const clearTop=()=>{
+    const dots=[[state.x,state.y-.06],...(run?.state?.lights||[]).map(l=>[l.x,l.y])].map(([x,y])=>[x*1920,y*H]),hidden=top=>dots.filter(([x,y])=>Math.abs(x-960)<520&&y>top-60&&y<top+264).length
+    return [96,H*.3,H*.48,H*.66].reduce((a,b)=>hidden(b)<hidden(a)?b:a)
+  }
   const safe=(fn,...a)=>{
     try{return run?.[fn]?.(...a)}catch(e){
       console.warn(e);const bad=mode.id;run=null;mode={id:'free',options:{}}
@@ -1155,16 +1285,17 @@ function roam(hero){
       render()
     }
   }
-  game={state,mood,paused:false,hero,name:chosen,over:null,
+  game={state,mood,paused:false,hero,name:chosen,over:null,get played(){return played},
     quit(){safe('dispose');run=null;listen(false);game=null},
     begin(id,options){
-      safe('dispose');run=null;game.over=null;shown=said='';told.clear();letUp=true;lights.clear()
-      const objects=decor.items.filter(i=>i.pts.length).map(i=>({...i,pts:i.pts.map(([x,y])=>[x,y/low])}))
+      safe('dispose');run=null;game.over=null;played=0;shown=said='';told.clear();count=undefined;letUp=true;lights.clear()
+      const objects=room.items.filter(i=>i.pts.length).map(i=>({...i,pts:i.pts.map(into)})).filter(({kind,pts})=>{
+        const n=pts.length,mid=[0,1].map(k=>pts.reduce((s,p)=>s+p[k]/n,0));return aw===1||(kind==='frame'?pts:[mid]).every(p=>p.every(v=>v>-.01&&v<1.01))})
       try{run=modules[id]?.create({game:play,objects,photo:photos[0]||null,seed:Math.floor(Math.random()*1e9),options:{...options,best:+localStorage.getItem(bestOf(id))||0}})||null}catch(e){
         console.warn(e);if(id==='free') return
         mode={id:'free',options:{}};game.begin('free',{});return game.tell(`‘${nameOf(id)[0]}’를 열지 못해 자유롭게 돌아다녀요`,5)
       }
-      noteEnd=0;if(id!=='free'&&!localStorage.getItem('seen-'+id)){localStorage.setItem('seen-'+id,'1');game.tell(nameOf(id)[1],6)}
+      noteEnd=0;if(id!=='free'&&guideOn()&&!localStorage.getItem('seen-'+id)){localStorage.setItem('seen-'+id,'1');game.tell(nameOf(id)[1],6)}
     },
     hud:()=>safe('hud'),
     tell(text,sec=4,next=''){note=plain(text);noteAt=now();noteEnd=noteAt+sec;after=next;if(next) did.add('walk')},
@@ -1180,26 +1311,32 @@ function roam(hero){
       if(game.over) letUp=true // 끝난 화면의 X와 동그라미는 고르는 단추다
       else if(!keys.jump&&!keys.crouch) letUp=false
       if(letUp) keys.jump=keys.crouch=false
-      play.update(dt,keys);fx.step(dt,state)
+      play.update(dt,keys);fx.step(dt,state);played+=dt
       safe('update',dt,keys)
       const h=safe('hud')||{},text=[h.text,h.time].join('|');if(text!==shown){shown=text;hud(h)}
       if(state.runLock!==locked){locked=state.runLock;game.tell(locked?'계속 달리기를 켰어요':'계속 달리기를 껐어요',1.6)}
       if(noteEnd<now()&&after) game.tell(after,5)
       wallSay(h)
-      const end=game?.over||!run?null:safe('done');if(end){game.over=end;overAt=now();noteEnd=0;const k=bestOf(mode.id),best=+localStorage.getItem(k)||Infinity;if(end.seconds<best) localStorage.setItem(k,end.seconds);render()}
+      if(count!==undefined&&h.count!==undefined&&h.count!==count&&rumbleOn()) remote.rumble?.(.35,50) // 잡거나 켜거나 끼웠다
+      count=h.count
+      const end=game?.over||!run?null:safe('done');if(end){game.over=end;overAt=now();overTop=clearTop();noteEnd=0;const k=bestOf(mode.id),best=+localStorage.getItem(k)||Infinity;if(end.seconds<best) localStorage.setItem(k,end.seconds);render()}
       if(!moved&&(keys.left||keys.right||keys.jump||keys.hop)){moved=true;if(walking) noteEnd=Math.min(noteEnd,now()+1.6)}
       if(noteEnd<now()) quiet+=dt
       if(state.rope) did.add('rope')
       if(state.gliding) did.add('wing')
+      if(state.runLock) did.add('run')
       if(moved&&mode.id==='free') noRope+=dt
       while(did.has(lessons[0]?.id)) lessonDone()
-      if(mode.id==='free'&&lessons.length&&(lessons[0].first?quiet>.6:lessons[0].id==='rope'?noRope>9&&quiet>1:moved&&quiet>7)){game.tell(lessons[0].text(remote.pad().connected),lessons[0].first?7:5);walking=!!lessons[0].first;lessonDone();quiet=0}
+      if(mode.id==='free'&&guideOn()&&lessons.length&&(lessons[0].first?quiet>.6:lessons[0].id==='rope'?noRope>9&&quiet>1:moved&&quiet>7)){const more=lessons[0].first&&!localStorage.getItem('told-modes');if(more) localStorage.setItem('told-modes','1')
+        game.tell(lessons[0].text(remote.pad().connected),lessons[0].first?7:5,more?(remote.pad().connected?'OPTIONS':'Esc')+'를 누르면 다른 놀이도 있어요':'');walking=!!lessons[0].first;lessonDone();quiet=0}
       running=Math.max(0,running-dt)
       const fast=running>0||state.pose==='dash'||(keys.dash&&(keys.left||keys.right))
-      mood.step(dt,decor.items,{x:state.x,y:state.y*low,id:state.onGround?thing(state.support)?.id??null:null,run:!!fast})
+      mood.step(dt,decor.items,{x:ax+state.x*aw,y:ay+state.y*ah,id:state.onGround?thing(state.support)?.id??null:null,run:!!fast})
     },
     paint(){
-      pen.globalAlpha=.4;stroke([[0,low],[1,low]],4,'#c9a56a');pen.globalAlpha=1
+      pen.save();pen.translate(ax*1920,ay*1080);pen.scale(aw,aw)
+      pen.globalAlpha=.4;stroke([[0,ah/aw],[1,ah/aw]],4,'#c9a56a');pen.globalAlpha=1
+      if(bare) drawShelves(pen,play.platforms,1920,H)
       safe('draw',pen,1920,H,'back')
       sparks(state.sparks||[],lights,H);fx.draw(pen,1920,H)
       // 밝은 장식 앞에서도 캐릭터가 묻히지 않게 둘레를 살짝 어둡게 한다.
@@ -1208,20 +1345,102 @@ function roam(hero){
       if(snap){snap=false;savePicture()}
       const n=now(),past=n-overAt
       if(game.over){
-        if(past<6) sign(plain(game.over.title+(game.over.line?'. '+game.over.line:'')),Math.min(1,past/.25,(6-past)/.4))
-        if(past>OVER_WAIT) sign(plain('X(스페이스)로 한 번 더, 동그라미(S)로 돌아다니기'),Math.min(1,(past-OVER_WAIT)/.25),208)
+        if(past<6) sign(plain(game.over.title+(game.over.line?'. '+game.over.line:'')),Math.min(1,past/.25,(6-past)/.4),overTop)
+        if(past>OVER_WAIT) sign(plain('X(스페이스)로 한 번 더, 동그라미(S)로 돌아다니기'),Math.min(1,(past-OVER_WAIT)/.25),overTop+112)
       }else if(n<noteEnd) sign(note,Math.min(1,(n-noteAt)/.25,(noteEnd-n)/.4))
+      pen.restore()
     }}
   play.onEvent?.(e=>{
     safe('onEvent',e);fx.on(e,state)
     if(e.type==='run') running=.4
     if(e.type==='burst'||e.type==='kick') did.add('burst')
     if(e.type==='spring') did.add('spring')
-    if(e.type==='land') mood.land(thing(e.support),e.x??state.x,e.power)
-    if(e.type==='slam') mood.land(thing(e.support),e.x,1)
+    if(e.type==='land') mood.land(thing(e.support),ax+(e.x??state.x)*aw,e.power)
+    if(e.type==='slam') mood.land(thing(e.support),ax+e.x*aw,1)
   })
   listen(true);document.activeElement?.blur();say('')
   loadModes.then(()=>{if(game?.state===state){game.begin(mode.id,mode.options);render()}})
+}
+/* 영상 위의 캐릭터. SHARE(P)로 부르면 영상이 놓인 자리를 방으로 삼아 놀이와 같은 몸으로 논다. 바닥은 영상의 아랫변, 줄은 윗변에 걸린다.
+   다시 누르면 조이스틱은 영상으로 돌아가고, 캐릭터는 오른쪽 아래 구석에 작게 앉아 함께 본다. 길게 누르면 숨고 다시 길게 누르면 나온다.
+   함께 보는지 숨었는지는 stay에 남아 다음 영상에서도 같다. */
+let pal=null,palTried=null,layered=false,palWord='',palTop,palEnd=0,calling=false
+const stay=on=>localStorage.setItem('stay',+on)
+// 영상이 나오는지, 멈췄는지, 끝났는지. 끝을 알 수 없는 창이나 사진은 늘 나오는 것으로 본다
+const showing=()=>{
+  if(tube) return tubeAt.view!=='watch'?'on':tubeAt.ended?'end':tubeAt.playing?'on':'off'
+  return input!==video||video.srcObject?'on':video.ended?'end':video.paused?'off':'on'
+}
+// 함께 보는 동안의 큰 몸짓과 그 길이(초). 20초에서 40초에 한 번만 한다
+const FIDGET={tilt:3,shift:1.2,'watch-snack':4}
+const layer=()=>{const on=!!pal||palEnd>performance.now();if(on!==layered){layered=on;aim()}}
+const palSay=(text,sec=1,top)=>{palWord=text;palTop=top;palEnd=performance.now()+sec*1000;layer()}
+function palGone(){if(pal?.on) palOff=performance.now();pal?.listen(false);pal=null;palEnd=0;layered=false}
+async function palToggle(){
+  if(pal){pal.turn(!pal.on);return}
+  await palCall(pal=>pal.turn(true))
+}
+async function palShow(on){
+  if(!on){if(pal){palGone();aim()}stay(false);palSay('캐릭터 숨기기',1.2);if(!who) render();return}
+  stay(true);if(!pal) await palCall(pal=>{pal.sit();palSay('함께 보기',1.2)},true)
+}
+async function palCall(then,menu){
+  if(calling) return
+  calling=true
+  try{
+    if(chosen!=='모리'&&!extra.length) await refresh()
+    const hero=await heroOf(chosen);if(at!=='video'||!input||who&&!menu||pal) return
+    pal=createPal(hero);then(pal);layer();if(!who) render()
+  }finally{calling=false}
+}
+function createPal(hero){
+  const lights=new Map(),place=fit(placeRect(),filled()),aspect=place[2]*1920/(place[3]*1080),play=createGame({character:hero,aspect,platforms:[]}),{state}=play
+  const fx=createFx({aspect,platforms:play.platforms,sound:paperSound,rumble:(...a)=>rumbleOn()&&remote.rumble?.(...a)})
+  let inputs=[],last,age=0,home=0,small=1,letUp=false,was='on',act='watch',since=0,rest=20+Math.random()*20
+  state.x=.06;play.onEvent?.(e=>fx.on(e,state))
+  return {state,place,on:false,seated:false,
+    listen(on){inputs.forEach(i=>i.dispose());inputs=on?[window,connected()&&win].filter(Boolean).map(w=>createInput(w)):[];letUp=on;last=undefined},
+    wear(next){hero=next;play.setCharacter?.(next)},
+    sit(){this.seated=true;age=1;small=0;state.x=.95;state.y=1;act='watch';since=0},
+    get act(){return act},set rest(n){rest=n;since=0},
+    // 틀면 화면으로, 멈추면 이쪽으로, 끝나면 손뼉
+    watch(dt){
+      const now=showing();since+=dt
+      if(now!==was){was=now;since=0;act={on:'watch',off:'watch-look',end:'watch-clap'}[now]}
+      else if(act==='watch-clap'&&since>4){act='watch-look';since=0}
+      else if(act==='watch'&&now==='on'&&since>rest){act=Object.keys(FIDGET)[Math.floor(Math.random()*3)];since=0}
+      else if(since>FIDGET[act]){act='watch';since=0;rest=20+Math.random()*20}
+    },
+    turn(on){
+      this.on=on;this.seated=false;if(!on){stay(true);palOff=performance.now()}home=0;this.listen(on);document.activeElement?.blur();palSay(on?chosen+' 움직이기':'영상 조종');render()
+    },
+    step(t){
+      const dt=last===undefined?0:Math.min(.1,t-last);last=t;if(this.seated) this.watch(dt);if(who) return
+      age+=dt;let keys=merge(inputs.map(i=>i.read()))
+      if(!keys.jump&&!keys.crouch) letUp=false
+      if(letUp) keys.jump=keys.crouch=false
+      if(age<.55) keys={right:true,jump:age>.1&&age<.4} // 뛰어 들어온다
+      else if(!this.on&&!this.seated){ // 구석으로 걸어간다. 줄에 매달려 있으면 놓고, 길이 막히면 그냥 앉힌다
+        home+=dt;keys={right:!state.rope&&state.x<.95,crouch:!!state.rope,dash:false}
+        if((state.onGround&&state.x>=.94)||home>5){this.seated=true;state.x=Math.max(state.x,.94);state.y=1;was='on';act='watch';since=0}
+      }
+      if(!this.seated) play.update(dt,keys)
+      fx.step(dt,state);small+=((this.seated?.62:1)-small)*Math.min(1,dt*6)
+    },
+    paint(){
+      const [x,y,w,h]=place,W=w*1920,H=h*1080
+      pen.save();pen.beginPath();pen.rect(x*1920,y*1080,W,H);pen.clip();pen.translate(x*1920-Math.max(0,.45-age)*.4*W,y*1080)
+      sparks(state.sparks||[],lights,H,W);fx.draw(pen,W,H)
+      pen.shadowColor='rgb(24 14 12/.85)';pen.shadowBlur=12
+      const k=act in FIDGET?Math.sin(Math.PI*Math.min(1,since/FIDGET[act])):0,turn=Math.sin(Math.PI*Math.min(1,since/.3)) // 자세를 바꿀 때 살짝 눌렸다 편다
+      hero.draw(pen,W,H,this.seated?{...state,pose:FIDGET[act]&&act!=='watch-snack'?'watch':act,facing:-1,rope:null,shot:null,aim:null,tilt:0,lean:act==='tilt'?.16*k:act==='shift'?.07*Math.sin(since*10)*k:0,stretch:1-.09*turn+(act==='shift'?.08*k:0),age:since,size:state.size*small,time:performance.now()/1000}:state);pen.restore()
+    }}
+}
+function palPaint(t){
+  // 자리나 비율이 바뀌면 새 자리에 다시 세운다
+  if(pal){const now=fit(placeRect(),filled());if(now.some((v,i)=>Math.abs(v-pal.place[i])>.002)){const on=pal.on,sat=pal.seated;pal.listen(false);safely(async()=>{const hero=await heroOf(chosen);if(!pal||at!=='video') return;pal=createPal(hero);pal.on=on;if(sat) pal.sit();pal.listen(on&&!who)})();pal.place=now}}
+  pal?.step(t);pal?.paint()
+  const left=(palEnd-performance.now())/1000;if(left>0) inLight(()=>sign(palWord,Math.min(1,left/.25),palTop));else if(palEnd){palEnd=0;layer()}
 }
 /* 놀이 네 가지. 파일마다 info와 create가 있다. 하나가 고장 나도 자유롭게 돌아다니기로 돌아온다. */
 const MODES=['free','moth','puzzle','lights']
@@ -1236,9 +1455,13 @@ async function playMode(id,options={}){
   mode={id,options};if(!game) return enter()
   game.begin(id,options);visit(null)()
 }
-const rumbleOn=()=>localStorage.getItem('rumble')!=='0',soundOn=()=>localStorage.getItem('sound')!=='0'
+const rumbleOn=()=>localStorage.getItem('rumble')!=='0',guideOn=()=>localStorage.getItem('guide')!=='0'
+// 소리는 끔부터 5까지. 놀이 소리와 이 화면에서 트는 영상이 함께 따른다. 앞 판에서 꺼 두었으면 꺼진 채로 둔다.
+const volume=()=>+(localStorage.getItem('volume')??(localStorage.getItem('sound')==='0'?0:5))
+const setVolume=n=>{localStorage.setItem('volume',n);video.volume=n/5}
+video.volume=volume()/5
 // 종이 소리. 영상이나 함께 비추는 창에서 소리가 나는 동안에는 작게 낸다.
-const playing=v=>!!v&&!v.paused&&!v.muted&&v.volume>0,paperSound=createSound({on:soundOn,quiet:()=>playing(video)||!!video.srcObject||[...clips.values()].some(playing)})
+const playing=v=>!!v&&!v.paused&&!v.muted&&v.volume>0,voice=createSound({on:()=>volume()>0,quiet:()=>playing(video)||!!video.srcObject||[...clips.values()].some(playing)}),paperSound={play:(name,power=1)=>voice.play(name,power*volume()/5)}
 // 처음에는 걷기와 뛰기만 알려 준다. 나머지는 스스로 해 보지 않은 것만 놀다가 하나씩, 한 번만 알려 준다.
 const walkHint=pad=>pad?'왼쪽 스틱으로 걷고 X로 뛰어요':'← → 로 걷고 스페이스로 뛰어요'
 function lesson(){
@@ -1247,17 +1470,21 @@ function lesson(){
     {id:'rope',text:pad=>pad?'R2로 줄을 쏘고, 흔들다가 X로 뛰어 보세요':'E로 줄을 쏘고, 흔들다가 스페이스로 뛰어 보세요'},
     {id:'wing',text:pad=>`뛰어오른 뒤 ${pad?'X':'스페이스'}를 한 번 더 누르고 있으면 날개가 펴져요`},
     {id:'burst',text:pad=>`${pad?'네모':'Shift'}를 누르면 앞으로 튀어 나가요`},
+    {id:'run',text:pad=>pad?'L3(왼쪽 스틱 누르기)로 계속 달려요. 한 번 더 누르면 걸어요':'Shift를 두 번 누르면 계속 달려요. 또 두 번 누르면 걸어요'},
     {id:'spring',text:pad=>pad?'동그라미로 웅크렸다가 X를 누르면 높이 뛰어요':'S로 웅크렸다가 스페이스를 누르면 높이 뛰어요'}]
 }
 const OVER_WAIT=1.2 // 놀이가 끝나고 이만큼(초) 지나야 한 번 더나 돌아다니기를 고른다
 // 꼭 알아야 할 말만 벽 위쪽에 잠깐 비춘다.
+const inLight=fn=>{const [x,y,w]=wall?.big||[0,0,1];pen.save();pen.translate(x*1920,y*1080);pen.scale(w,w);fn();pen.restore()}
 function sign(text,alpha=1,top=96){
+  if(boardOn()) return
   pen.globalAlpha=Math.max(0,alpha);pen.font='46px "Gowun Dodum"';pen.textAlign='center'
+  const size=46*Math.min(1,1780/pen.measureText(text).width);pen.font=size+'px "Gowun Dodum"'
   const w=pen.measureText(text).width+90;pen.fillStyle='#122020';pen.fillRect(960-w/2,top,w,92);pen.fillStyle='#f6ddb0';pen.fillText(text,960,top+62);pen.globalAlpha=1
 }
 // 던져 붙인 빛. 놀이에서 빠진 빛은 여기서 천천히 스러진다.
 let glowing
-function sparks(list,lights,H){
+function sparks(list,lights,H,W=1920){
   if(!glowing){
     glowing=page(512,512);const c=glowing.getContext('2d'),g=c.createRadialGradient(256,256,4,256,256,256)
     g.addColorStop(0,'rgb(255 236 190/.95)');g.addColorStop(.07,'rgb(255 214 140/.6)');g.addColorStop(.35,'rgb(240 170 100/.24)');g.addColorStop(1,'rgb(200 110 60/0)');c.fillStyle=g;c.fillRect(0,0,512,512)
@@ -1267,7 +1494,7 @@ function sparks(list,lights,H){
   pen.globalCompositeOperation='lighter'
   for(const [s,k] of lights){
     if(!seen.has(s)){if(k<=.02){lights.delete(s);continue}lights.set(s,k-.02)}
-    const r=(s.stuck===false?130:300)*(s.glow??1)*(.96+.04*Math.sin(performance.now()/900+s.x*9));pen.globalAlpha=k;pen.drawImage(glowing,s.x*1920-r,s.y*H-r,2*r,2*r)
+    const r=W/1920*(s.stuck===false?130:300)*(s.glow??1)*(.96+.04*Math.sin(performance.now()/900+s.x*9));pen.globalAlpha=k;pen.drawImage(glowing,s.x*W-r,s.y*H-r,2*r,2*r)
   }
   pen.globalAlpha=1;pen.globalCompositeOperation='source-over'
 }
@@ -1278,14 +1505,14 @@ function savePicture(){
 async function nextCharacter(){
   if(!extra.length) await refresh()
   const names=['모리',...extra.map(e=>e.data.name)]
-  if(names.length<2) return game?.tell('다른 캐릭터가 아직 없어요. ‘캐릭터 바꾸기’에서 만들어요')
+  if(names.length<2) return (pal?{tell:palSay}:game)?.tell('다른 캐릭터가 아직 없어요. ‘옵션’의 ‘캐릭터 바꾸기’에서 만들어요')
   const name=names[(names.indexOf(chosen)+1)%names.length],hero=await heroOf(name)
-  choose(name);game?.wear(hero,name);game?.tell(name,1.6)
+  choose(name);game?.wear(hero,name);pal?.wear(hero);pal?palSay(name,1.6):game?.tell(name,1.6)
 }
 /* 멈춤, 조작 보기, 조이스틱 빠짐 */
 const HELP=[ // 이름, 조이스틱 단추, 조이스틱 이름, 자판, 자판 이름
-  ['걷기, 위로 밀면 뛰기',['ls','dpad'],'왼쪽 스틱',['ArrowLeft','ArrowRight','KeyA','KeyD'],'← →'],
-  ['뛰기, 줄에서 날아가기',['cross'],'X',['Space'],'스페이스'],
+  ['걷기(살짝 밀면 천천히), 위로 밀면 뛰기',['ls','dpad'],'왼쪽 스틱',['ArrowLeft','ArrowRight','KeyA','KeyD'],'← →'],
+  ['뛰기, 줄에서 날아가기. 공중에서 다시 꾹 누르면 날개',['cross'],'X',['Space'],'스페이스'],
   ['앞으로 힘주기, 달리기',['square'],'네모',['ShiftLeft','ShiftRight'],'Shift'],
   ['인사',['triangle'],'세모',['KeyF'],'F'],
   ['모으기, 내려찍기, 줄 놓기',['circle'],'동그라미',['KeyS'],'S'],
@@ -1294,61 +1521,124 @@ const HELP=[ // 이름, 조이스틱 단추, 조이스틱 이름, 자판, 자판
   ['줄 방향',['rs'],'오른쪽 스틱',[],''],
   ['빛 던지기',['r1'],'R1',['KeyR'],'R'],
   ['구르기',['l1'],'L1',['KeyC'],'C'],
-  ['계속 달리기',['l3'],'L3',[],'Shift 두 번'],
+  ['계속 달리기 켜고 끄기',['l3'],'L3',[],'Shift 두 번'],
   ['크기 바꾸기',['r3'],'R3',['KeyZ'],'Z'],
   ['캐릭터 바꾸기',['touch'],'터치패드',['KeyV'],'V'],
-  ['사진 찍기',['share'],'SHARE',['KeyP'],'P'],
-  ['멈춤',['options'],'OPTIONS',['Escape'],'Esc']
+  ['사진 찍기. 영상에서는 캐릭터, 길게 숨기기',['share'],'SHARE',['KeyP'],'P'],
+  ['메뉴',['options'],'OPTIONS',['Escape'],'Esc'],
+  ['줄에서 오르기, 줄 늘이기',['ls','dpad'],'위, 아래',[],'']
 ]
+// 유튜브를 볼 때의 단추: 그림의 자리, 조이스틱 이름, 자판 [열쇠, 이름], 하는 일
+const TUBE_HELP=[
+  ['ls dpad','십자키',['ArrowUp','방향키'],'목록에서 고르기. 영상에서는 좌우 10초, 위아래 소리'],
+  ['share','SHARE',['KeyP','P']],
+  ['r1','R1',null,'다음 영상'],
+  ['triangle','세모',['Slash','/'],'검색'],
+  ['circle','동그라미',['Escape','Esc'],'뒤로'],
+  ['cross','X',['Enter','Enter'],'보기, 멈춤, 이어 보기'],
+  ['square','네모',null,'자막'],
+  ['options','OPTIONS',null,'메뉴']
+]
+// 영상 파일, 꾸미기, 벽 다듬기도 같은 꼴이다. 숫자는 그림 왼쪽에 적을 줄 수다.
+const FILM_HELP=[2,['ls dpad','십자키',['ArrowLeft','← →'],'10초 뒤로, 앞으로'],['share','SHARE',['KeyP','P']],['cross','X',['Space','스페이스'],'멈춤, 이어 보기'],['circle options','동그라미, OPTIONS',null,'메뉴']]
+const SHOW_HELP=[1,['share','SHARE',['KeyP','P']],['cross circle options','X, 동그라미, OPTIONS',null,'메뉴']]
+const FIT_HELP=[4,['ls','왼쪽 스틱',null,'점 옮기기'],['dpad','십자키',['ArrowUp','방향키'],'한 칸씩 옮기기'],['l1','L1',null,'작게 보기'],['r1','R1',null,'크게 보기'],
+  ['triangle','세모',null,'면 덧붙이기'],['circle','동그라미',null,'되돌리기'],['cross','X',['Space','스페이스'],'점 찍기, 다음 점'],['square','네모',null,'다 맞췄으면 입히기'],['options','OPTIONS',null,'메뉴']]
+const WEAR_HELP=[3,['ls dpad','십자키',null,'고르기'],['l1','L1',null,'앞 그림 입히기'],['r1','R1',null,'다음 그림 입히기'],['circle','동그라미',['Escape','Esc'],'물건을 다 꾸몄으면 완료, 아니면 뒤로'],['cross','X',['Enter','Enter'],'들어가기'],['options','OPTIONS',null,'메뉴']]
+const WALL_HELP=[2,['ls','왼쪽 스틱',null,'점 옮기기'],['dpad','십자키',['ArrowUp','방향키'],'한 칸씩 옮기기'],['circle','동그라미',null,'되돌리기'],['cross','X',null,'다음 점'],['options','OPTIONS',['Escape','Esc'],'완료']]
+// SHARE로 지금 할 수 있는 일
+const shareUse=()=>pal?.on?'영상 조종으로 돌아가기, 길게 누르면 캐릭터 숨기기':pal?'캐릭터 움직이기, 길게 누르면 숨기기':'캐릭터 부르기, 길게 누르면 앉혀서 부르기'
+// 놀이나 영상 위 캐릭터를 움직이고 있으면 null이고, 그때는 HELP를 쓴다
+const helpNow=()=>at==='video'&&input&&!pal?.on?tube?['유튜브',[3,...TUBE_HELP]]:['영상',input===video&&!video.srcObject?FILM_HELP:SHOW_HELP]
+  :at==='decor'&&ready()?draft||holding()&&act==='fit'?['꾸미기, 모양 맞추기',FIT_HELP]:['꾸미기',WEAR_HELP]:at==='measure'&&wall?['벽 모양 다듬기',WALL_HELP]:null
 const PAD=`<svg viewBox="0 0 320 214" aria-hidden="true"><g class="k"><path data-b="l2" d="M70 36V20q0-14 16-14h12q16 0 16 14v16z"/><path data-b="r2" d="M206 36V20q0-14 16-14h12q16 0 16 14v16z"/><rect data-b="l1" x="62" y="38" width="58" height="20" rx="7"/><rect data-b="r1" x="200" y="38" width="58" height="20" rx="7"/></g>
 <path class="body" d="M36 112C36 62 58 48 90 48H230C262 48 284 62 284 112L304 172C310 198 282 208 264 190L232 152C224 143 216 140 206 140H114C104 140 96 143 88 152L56 190C38 208 10 198 16 172Z"/>
 <g class="k"><rect data-b="touch" x="118" y="54" width="84" height="42" rx="6"/><rect data-b="share" x="103" y="54" width="8" height="18" rx="4"/><rect data-b="options" x="209" y="54" width="8" height="18" rx="4"/>
 <path data-b="dpad" d="M66 70h14v14h14v14h-14v14h-14v-14h-14v-14h14z"/><g data-b="ls"><circle data-b="l3" cx="117" cy="124" r="19"/></g><g data-b="rs"><circle data-b="r3" cx="203" cy="124" r="19"/></g>
 <circle data-b="triangle" cx="247" cy="70" r="11"/><circle data-b="circle" cx="269" cy="91" r="11"/><circle data-b="cross" cx="247" cy="112" r="11"/><circle data-b="square" cx="225" cy="91" r="11"/></g>
 <g class="mark"><path d="M247 64l6 10h-12zM242 107l10 10M252 107l-10 10M220 86h10v10h-10z"/><circle cx="269" cy="91" r="5"/><circle cx="117" cy="124" r="11"/><circle cx="203" cy="124" r="11"/></g></svg>`
-const KEYS=[[['Escape','Esc','멈춤'],['KeyQ','Q','누른 채 ← →로 줄 겨누기'],['KeyE','E','줄 쏘기, 꾹 누르면 오르기'],['KeyR','R','빛 던지기'],['KeyP','P','사진 찍기']],
+const KEYS=[[['Escape','Esc','메뉴'],['KeyQ','Q','누른 채 ← →로 줄 겨누기'],['KeyE','E','줄 쏘기, 꾹 누르면 오르기'],['KeyR','R','빛 던지기'],['KeyP','P','사진 찍기. 영상에서는 캐릭터, 길게 숨기기']],
   [['KeyA','A','왼쪽'],['KeyS','S','모으기, 내려찍기, 줄 놓기'],['KeyD','D','오른쪽'],['KeyF','F','인사'],['ArrowUp','↑','뛰기, 줄에서 오르기']],
   [['ShiftLeft','Shift','앞으로 힘주기, 달리기'],['KeyZ','Z','크기 바꾸기'],['KeyC','C','구르기'],['KeyV','V','캐릭터 바꾸기'],['ArrowDown','↓','내려가기, 줄 늘이기']],
   [['Space','스페이스','뛰기, 줄에서 날아가기. 공중에서 한 번 더 누르면 날개','wide'],['ArrowLeft','←','왼쪽'],['ArrowRight','→','오른쪽']]]
 // 지금 놀이에서 뜻이 달라지는 단추. info.keys의 열쇠는 input.js의 움직임 이름(roll)이나 조이스틱 이름(l1), 자판 이름(KeyC)이다.
 const ACTS={cross:'jump',square:'dash',triangle:'greet',circle:'crouch',r2:'rope',l2:'aim',r1:'throw',l1:'roll',r3:'size'}
-const meaning=([name,pads,,keys])=>{const own=modules[mode.id]?.info?.keys||{},k=[ACTS[pads[0]],...pads,...keys].find(k=>own[k]);return k?own[k]:name}
-let pressing='',cameFrom=null
+const meaning=([name,pads,,keys])=>{if(pads[0]==='share') return at==='play'?'사진 찍기':pal?.on?shareUse():name;const own=!pal?.on&&modules[mode.id]?.info?.keys||{},k=[ACTS[pads[0]],...pads,...keys].find(k=>own[k]);return k?own[k]:name}
+let pressing=''
 function shine(names,box=el('panel')){
   const k=names.join();if(k===pressing) return
-  pressing=k;box.querySelectorAll('[data-b]').forEach(e=>e.classList.toggle('lit',e.dataset.b.split(' ').some(b=>names.includes(b))))
+  pressing=k;fresh=false;box.querySelectorAll('[data-b]').forEach(e=>e.classList.toggle('lit',e.dataset.b.split(' ').some(b=>names.includes(b))))
 }
-const back=()=>visit(cameFrom)()
+/* 멈춤 메뉴와 옵션. 어디서 열어도 같은 판이고, 동그라미를 누르면 PARENT에 적힌 판으로 돌아간다. */
+const PARENT={opts:()=>at==='play'||(at==='video'&&input)?'pause':null,stop:()=>'pause',help:()=>'opts',pick:()=>'opts',modes:()=>'stop',pieces:()=>'modes',make:()=>'pick',draw:()=>'make',foot:()=>editing?'pick':'make',hand:()=>'foot',name:()=>'hand',sure:()=>doubt.from}
+const parent=()=>PARENT[who]?.()??null
+const kept={} // 판마다 마지막에 고른 줄. 뒤로 돌아오면 그 줄부터 고른다
+let doubt=null,pausedFilm=false
+// 하던 것이 사라질 때만 되묻는다. shortcut: 10초를 넘겼으면 잃을 것이 있다고 본다. 놀이가 진행을 알려 주게 되면 그것을 쓴다.
+const careful=(label,fn)=>()=>{
+  if(!game||mode.id==='free'||game.over||game.played<10) return fn()
+  doubt={label,fn,from:who};visit('sure')()
+}
 function menus(){
-  const f=el('floor'),quit=button('quit','나가기',()=>go('home'))
+  const f=el('floor'),film=at==='video',menu=(title,...n)=>panel('half menu',html(`<h1>${title}</h1>`),...n),leave=()=>button('close','뒤로',visit(parent()))
   pressing=''
-  if(who==='lost'){panel('');return put(f,todo('조이스틱이 빠져서 멈췄어요. 다시 꽂으면 이어서 해요'),button('keys','자판으로 이어 하기',()=>{padGone=false;visit(null)()},'main'),padView(),quit)}
+  if(who==='lost'){menu('조이스틱이 빠졌어요',html('<p>다시 꽂으면 이어서 해요.</p>'),rows(row('keys','자판으로 이어 하기','',()=>{padGone=false;visit(null)()}),row('quit','처음 화면으로','',()=>go('home'))));return put(f,padView())}
   if(who==='pause'){
-    panel('half',html('<h1>잠깐 멈췄어요</h1>'),rows(row('resume','이어 하기','',visit(null),'big'),place==='virtual'&&!decor.items.length&&row('demo','예시로 채워 보기','',()=>{fillDemo();return enter()}),mode.id!=='free'&&row('again','처음부터','',()=>playMode(mode.id,mode.options)),mode.id!=='free'&&row('free','그만하기','자유롭게 돌아다녀요',()=>playMode('free')),row('modes','놀이 바꾸기','지금은 '+nameOf(mode.id)[0],visit('modes')),mode.id==='free'&&row('who','캐릭터 바꾸기','',visit('pick')),row('help','조작 보기','',visit('help')),
-      row('rumble',rumbleOn()?'진동 끄기':'진동 켜기','',()=>{localStorage.setItem('rumble',rumbleOn()?'0':'1');if(rumbleOn()) remote.rumble?.(.3,80);render()}),row('sound',soundOn()?'놀이 소리 끄기':'놀이 소리 켜기','',()=>{localStorage.setItem('sound',soundOn()?'0':'1');paperSound.play('tap');render()}),row('quit','나가기','',()=>go('home'))))
+    const places=[film&&wall&&emptySpot()&&'avoid','full'].filter(Boolean),now=spot.mode==='avoid'&&places.length<2?'full':spot.mode // 바꿀 자리가 없으면 줄을 두지 않는다
+    menu(film?'영상 메뉴':'잠깐 멈췄어요',rows(row('resume',film?'이어 보기':'이어 하기','',visit(null)),
+      film&&wall&&places.some(m=>m!==now)&&dial('spot','화면 자리',places.map(m=>m==='full'?'벽 가득':'물건 피하기'),places.indexOf(now),n=>setSpot({mode:places[n]}),'직접 둔 곳'),
+      film&&dial('pal','캐릭터',['숨기기','함께 보기'],+!!pal,n=>safely(palShow)(!!n)),
+      film&&tube&&(tubeAt.signed?row('login','로그인됨','유튜브',()=>say('유튜브에 로그인되어 있어요. 꺼도 남아요')):row('login','유튜브 로그인','노트북에서',()=>{pausedFilm=false;visit(null)();say('노트북에 뜬 창에서 로그인하세요. 벽에는 나오지 않아요');return tube.login()})),
+      row('opts','옵션','',visit('opts')),row('stop',film?'그만 보기':'그만하기','',visit('stop'))))
     return put(f,padView(true))
   }
+  if(who==='opts'){
+    menu('옵션',rows(row('help','조작 보기','',visit('help')),
+      dial('sound','소리',['끔','1','2','3','4','5'],volume(),n=>{setVolume(n);paperSound.play('tap')}),
+      dial('rumble','진동',['끔','켬'],+rumbleOn(),n=>{localStorage.setItem('rumble',n);if(n) remote.rumble?.(.5,160)}),
+      row('who','캐릭터 바꾸기',chosen,visit('pick')),
+      dial('guide','벽에 나오는 안내',['끔','켬'],+guideOn(),n=>localStorage.setItem('guide',n)),
+      charge()?.fix&&row(charge().fix[0],charge().fix[1],'',charge().fix[2])),charge()?.help&&html(`<p>${charge().help}</p>`))
+    return put(f,leave(),padView(true))
+  }
+  if(who==='stop'){
+    menu(film?'그만 보기':'그만하기',rows(
+      film?input===video&&!video.srcObject&&row('again','처음부터 보기','',()=>{video.currentTime=0;pausedFilm=true;visit(null)()}):mode.id!=='free'&&row('again','이 놀이 처음부터',nameOf(mode.id)[0],careful('처음부터 하기',()=>playMode(mode.id,mode.options))),
+      film?row('other','다른 영상 고르기','',()=>{if(tube){pausedFilm=false;if(tubeAt.view==='watch') tube.input('back');return visit(null)()}player.stop();youtube=false;say('');render();lead()}):row('modes','다른 놀이 고르기','지금은 '+nameOf(mode.id)[0],visit('modes')),
+      row('quit','처음 화면으로',!film&&mode.id!=='free'&&!game?.over?'돌아오면 이어 해요':'',()=>go('home'))))
+    return put(f,leave(),padView(true))
+  }
+  if(who==='sure'){
+    menu(doubt.title||'지금까지 한 것이 사라져요',rows(row('resume',doubt.keep||'계속 하기','',visit(null)),row('sure',doubt.label,'',()=>doubt.fn())))
+    return put(f,leave(),padView(true))
+  }
   if(who==='help'){
+    const special=helpNow();if(special){
+      const pad=remote.pad().connected,li=([keys,b,key,use])=>pad?`<li data-b="${keys}"><b>${b}</b>${use||shareUse()}</li>`:key?`<p data-b="${key[0]}"><b>${key[1]}</b>${use||shareUse()}</p>`:''
+      const [title,[n,...all]]=special,L=all.slice(0,n),R=all.slice(n)
+      panel('half help',html(`<h1>조작 보기: ${title}</h1>`),pad?html(`<div class="board"><ul>${L.map(li).join('')}</ul>${PAD}<ul>${R.map(li).join('')}</ul></div>`):html(`<div class="keyboard"><div>${L.map(li).join('')}</div><div>${R.map(li).join('')}</div></div>`))
+      return put(f,leave(),html(`<p class="hint">${hint()}</p>`),padView(true))
+    }
     const on=remote.pad().connected,line=h=>`<li data-b="${h[1].join(' ')}"><b>${h[2]}</b>${meaning(h)}</li>`,word=(c,n)=>{const h=HELP.find(h=>h[3].includes(c)),m=h&&meaning(h);return h&&m!==h[0]?m:n}
-    const L=[0,6,9,10,13,12,7],R=[5,8,3,4,1,2,11,14]
-    panel('half help',html(`<h1>조작 보기${mode.id==='free'?'':': '+nameOf(mode.id)[0]}</h1>`),on?
+    const L=[0,15,6,9,10,13,12,7],R=[5,8,3,4,1,2,11,14]
+    panel('half help',html(`<h1>조작 보기${pal?.on?': 영상 위 캐릭터':at!=='play'||mode.id==='free'?'':': '+nameOf(mode.id)[0]}</h1>`),on?
       html(`<div class="board"><ul>${L.map(i=>line(HELP[i])).join('')}</ul>${PAD}<ul>${R.map(i=>line(HELP[i])).join('')}</ul></div>`):
       html(`<div class="keyboard">${KEYS.map(r=>`<div>${r.map(([c,k,n,w])=>`<p data-b="${c}" class="${w||''}"><b>${k}</b>${word(c,n)}</p>`).join('')}</div>`).join('')}</div>`))
-    return put(f,button('close',cameFrom?'돌아가기':'이어 하기',back,'main'),html(`<p class="hint">${on?'단추를 누르면 그림에서 밝아져요. OPTIONS로 돌아가요':'키를 누르면 그림에서 밝아져요. Esc로 돌아가요'}</p>`),padView(true))
+    return put(f,leave(),html(`<p class="hint">${hint()}</p>`),padView(true))
   }
   if(who==='modes'){
     panel('half room',html('<h1>무엇을 하고 놀까요?</h1>'),html('<div class="things"></div>'))
     el('panel').lastElementChild.append(...MODES.map(id=>{
-      const [name,line]=nameOf(id),b=button('mode-'+id,`${THINGS[id]}<b>${name}</b><small>${modules[id]?line:'아직 열 수 없어요'}</small>`,()=>id==='puzzle'?visit('pieces')():playMode(id))
+      const [name,line]=nameOf(id),b=button('mode-'+id,`${THINGS[id]}<b>${name}</b><small>${modules[id]?line:'아직 열 수 없어요'}</small>`,id==='puzzle'?visit('pieces'):careful(name+' 하기',()=>playMode(id)))
       b.className='thing '+id;b.disabled=!modules[id];b.setAttribute('aria-pressed',id===mode.id);return b
     }))
-    return put(f,button('close','돌아가기',visit(null),'main'),padView(true))
+    return put(f,leave(),padView(true))
   }
   if(who==='pieces'){
     const cut=n=>{const c=n===4?2:3,r=n/c;let d='';for(let i=1;i<c;i++) d+=`M${8+i*104/c} 8q-5 ${32/r} 0 ${64/r}t0 ${64/r}${r>2?`t0 ${64/r}`:''}`;for(let i=1;i<r;i++) d+=`M8 ${8+i*64/r}q${52/c} -5 ${104/c} 0t${104/c} 0${c>2?`t${104/c} 0`:''}`;return `<svg viewBox="0 0 120 80" aria-hidden="true"><path fill="#2b2320" d="M0 0h120v80H0z"/><path fill="#ee8c5c" d="M8 8h104v64H8z"/><circle cx="82" cy="30" r="10" fill="#fff0c4"/><path fill="#5b5478" d="M8 50l28-20 22 14 24-16 30 20v24H8z"/><path d="${d}" fill="none" stroke="#2b2320" stroke-width="2.6"/></svg>`}
     panel('half',html('<h1>몇 조각으로 할까요?</h1>'),html('<div class="cuts"></div>'),html(`<p>${photos.length?'액자에 넣은 사진으로 맞춰요.':'액자에 사진이 없어서 노을 그림으로 맞춰요.'}</p>`))
-    el('panel').querySelector('.cuts').append(...[4,6,9].map(n=>{const b=button('cut-'+n,`${cut(n)}<b>${n}조각</b>`,()=>playMode('puzzle',{pieces:n}));b.className='thing';return b}))
-    return put(f,button('close','이전',visit('modes')),!photos.length&&button('photo','내 사진으로 하기',()=>el('pictures').click()),padView(true))
+    el('panel').querySelector('.cuts').append(...[4,6,9].map(n=>{const b=button('cut-'+n,`${cut(n)}<b>${n}조각</b>`,careful(n+'조각 맞추기',()=>playMode('puzzle',{pieces:n})));b.className='thing';return b}))
+    return put(f,leave(),!photos.length&&button('photo','내 사진으로 하기',()=>el('pictures').click()),padView(true))
   }
   character()
 }
@@ -1386,26 +1676,36 @@ async function refresh(){
 }
 let editing=null // 이미 있는 캐릭터를 고치는 중이면 그 이름
 function choose(name){chosen=name;localStorage.setItem('character',name)}
-// 놀이 위에 여는 판. null이면 돌아다니기로 돌아간다.
+// 화면 위에 여는 판. null이면 모두 닫고 하던 화면으로 돌아간다.
 const visit=next=>()=>{
-  if(next==='help') cameFrom=who
-  who=next;game?.pause(!!next);if(!next){document.activeElement?.blur();if(!game&&at==='play'&&ready()) enter()}
+  const back=!!who&&next===parent(),old=who
+  kept[who||at]=document.activeElement?.dataset?.id;who=next;if(next!==old) said=''
+  if(at==='play') game?.pause(!!next)
+  if(at==='video'){
+    pal?.listen(!next&&pal.on)
+    if(next&&!old&&input===video&&!video.srcObject&&!video.paused){pausedFilm=true;video.pause()}
+    if(next&&!old&&tube&&tubeAt.view==='watch'&&tubeAt.playing){pausedFilm=true;tube.input('pause')}
+    if(!next&&pausedFilm){pausedFilm=false;tube?tube.input('pause'):video.play().catch(()=>{})}
+    aim()
+  }
+  if(!next){document.activeElement?.blur();if(!game&&at==='play'&&ready()) enter()}
   render()
+  if(boardOn()) lead(!next||back?kept[next||at]:'')
   if(next==='pick') refresh().then(()=>{if(who==='pick') render()}).catch(()=>{})
 }
 function character(){
   const f=el('floor'),back=to=>button('prev','이전',visit(to))
-  const step=(title,body,...buttons)=>{panel('half',html(`<h1>${title}</h1>`),body,who==='pick'&&!remote.pad().connected&&html('<p>조이스틱을 꽂았다면 아무 단추나 한 번 눌러 주세요.</p>'));put(f,...buttons)}
+  const step=(title,body,...buttons)=>{panel(who==='pick'||who==='make'?'half menu':'half',html(`<h1>${title}</h1>`),body,who==='pick'&&!remote.pad().connected&&html('<p>조이스틱을 꽂았다면 아무 단추나 한 번 눌러 주세요.</p>'));put(f,...buttons)}
   const views={
     pick(){
       const card=(name,data)=>{
-        const li=row('who-'+name,name,chosen===name?'지금 캐릭터':'',async()=>{const hero=await heroOf(name);choose(name);erased=null;game?.wear(hero,name);visit(null)()}),b=li.firstElementChild
+        const li=row('who-'+name,name,chosen===name?'지금 캐릭터':'',async()=>{const hero=await heroOf(name);choose(name);erased=null;game?.wear(hero,name);pal?.wear(hero);visit('opts')()}),b=li.firstElementChild
         b.classList.add('who');b.prepend(figure(data,136,168));b.setAttribute('aria-pressed',chosen===name)
         return li
       }
       const own=extra.find(e=>e.own&&e.data.name===chosen)
       step('누가 돌아다닐까요?',rows(card('모리'),...extra.map(e=>card(e.data.name,e.data)),row('new','새 캐릭터 만들기','',visit('make'))),
-        button('close','돌아가기',visit(null),'main'),
+        button('close','뒤로',visit('opts')),
         own&&button('fix','발과 손 다시 맞추기',()=>{mine=structuredClone(own.data);editing=mine.name;visit('foot')()}),
         own&&button('erase',`${chosen} 지우기`,async()=>{erased=own.data;await (await figures).deleteSavedCharacter(chosen);choose('모리');game?.wear(await heroOf('모리'),'모리');await refresh();render()}),
         erased&&button('undo','지운 캐릭터 되돌리기',async()=>{await (await figures).saveCharacter(erased);const {name}=erased;erased=null;await refresh();choose(name);game?.wear(await heroOf(name),name);render()}))
@@ -1462,7 +1762,7 @@ function character(){
         choose(n);await refresh();say('');mine=editing=null;game?.wear(await heroOf(n),n);visit(null)()
       })
       name.onkeydown=e=>{if(e.key==='Enter') done()}
-      step('이름을 지어 주세요',body,button('next','저장하고 놀기',done,'main'),back('hand'))
+      step('이름을 지어 주세요',body,button('next',at==='play'?'저장하고 놀기':'저장하기',done,'main'),back('hand'))
     }
   }
   if(!mine&&['foot','hand','name'].includes(who)) who='pick'
@@ -1478,37 +1778,57 @@ el('sprite').onchange=safely(async e=>{const [file]=e.target.files;e.target.valu
 
 /* 조이스틱. 자판은 놀이 때만 input.js가 듣고, 메뉴에서는 조이스틱만 본다. */
 const remote=createInput({navigator,addEventListener:(t,f)=>/^key/.test(t)||addEventListener(t,f),removeEventListener:(t,f)=>removeEventListener(t,f)})
-let warned=false,asking=false,held=false
+let warned=false,held=false
 remote.onPad(({connected:on,name})=>{
   const first=on&&!held;padGone=!on&&held;held||=on
   if(!on) warned=false
   if(game&&padGone&&!who) visit('lost')()
-  else if(game&&on){if(who==='lost') visit(null)();game.tell(name+' 연결됨',2,first&&!game.over?walkHint(true):'')}
+  else if(game&&on){if(who==='lost') visit(null)();game.tell(name+' 연결됨',2,first&&!game.over&&guideOn()?walkHint(true):'')}
   if(at) render()
 })
-battery.onChange(v=>{
+let nativePower,webPower,webStarted=false
+function showPower(v){
+  if(!v||Object.keys(v).every(k=>power[k]===v[k])) return
   power=v
   const low=v.level!==null&&v.level<=20&&!v.charging
   if(low&&!warned){warned=true;game?.tell('조이스틱 배터리가 적어요. 충전해 주세요')}
   if(v.charging) warned=false
   if(at) render()
-})
-battery.resume().catch(()=>{})
+}
+battery.onChange(v=>{webPower=v;showPower(nativePower||v)})
+async function checkPower(){
+  nativePower=await fetch('/api/battery',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+    .then(r=>r.ok?r.json():null).catch(()=>null)
+  showPower(nativePower||webPower)
+  if(!nativePower&&!webStarted){webStarted=true;battery.resume().catch(()=>{})}
+  setTimeout(checkPower,nativePower?60000:5000)
+}
+checkPower()
 async function askBattery(){
-  asking=true
-  try{if(!await battery.connect()){asking=false;return render()}}catch(e){asking=false;throw e}
-  setTimeout(()=>{asking=false;if(power.level===null) say('이 조이스틱은 남은 배터리를 알려 주지 않아요');render()},3000);render()
+  if(await battery.connect()) say('');else say('아직 고르지 않았어요. 창에서 Wireless Controller를 누른 뒤 ‘연결’을 누르세요')
+}
+// 조이스틱의 남은 배터리를 말로. 못 읽으면 help에 까닭을, fix에 누를 단추를 준다.
+function charge(){
+  const {connected:on,name}=remote.pad(),{level,charging,full,why}=power
+  if(!on) return null
+  if(level!==null) return {text:charging?`충전 중, 배터리 ${level}%`:full?'배터리 가득':`배터리 ${level}%${level<=20?', 충전해 주세요':''}`}
+  if(name==='게임패드') return {text:'배터리는 알 수 없어요',help:'이 조이스틱은 남은 배터리를 알려 주지 않아요'}
+  if(!battery.supported()) return {text:'배터리는 알 수 없어요',help:'이 브라우저는 배터리를 읽지 못해요. 크롬으로 여세요'}
+  if(why==='choose') return {text:'배터리 보기를 한 번 켜 주세요',help:'배터리를 보려면 마우스로 ‘배터리 보기’를 누르고, 뜨는 창에서 Wireless Controller를 고른 뒤 ‘연결’을 누르세요. 처음 한 번만 하면 돼요',fix:['battery','배터리 보기',askBattery]}
+  if(why==='mute') return {text:'배터리를 못 읽었어요',help:'배터리를 못 읽었어요. 조이스틱을 껐다 켜거나 다시 읽어 보세요',fix:['battery-again','배터리 다시 읽기',()=>battery.retry()]}
+  return {text:'배터리 읽는 중',help:'배터리를 읽는 중이에요'}
 }
 // 바닥에 놓인 조이스틱. 앞쪽 빛 막대 길이가 남은 배터리다.
 function padView(words){
   const {connected:on,name}=remote.pad();if(!on&&!padGone) return null
-  const {level,charging,full}=power,low=on&&level!==null&&level<=20&&!charging
-  const text=!on?'조이스틱이 빠졌어요':charging&&level!==null?`충전 중, 배터리 ${level}%`:full?'배터리 가득':low?`배터리 ${level}%, 충전해 주세요`:level!==null?`배터리 ${level}%`:''
+  const {level,charging}=power,low=on&&level!==null&&level<=20&&!charging
+  const text=!on?'조이스틱이 빠졌어요':level===null?'':charge().text
   const bar=!on?'':level===null?'<g fill="#f7ead0"><circle cx="56" cy="22" r="2"/><circle cx="64" cy="22" r="2"/><circle cx="72" cy="22" r="2"/></g>':`<rect class="${charging?'breathe':''}" x="49" y="19" width="${Math.max(3,30*level/100)}" height="6" rx="3" fill="${low?'#ff9a66':'#ffe9bd'}"/>`
   return html(`<div class="pad" role="img" aria-label="${on?name+' 연결됨':'조이스틱 빠짐'}${text&&on?'. '+text:''}"><svg viewBox="10 0 108 74">${charging?'<path d="M64 16C64 3 92 2 112 8" fill="none" stroke="#f6ddb0" stroke-width="3"/>':''}<ellipse cx="64" cy="64" rx="46" ry="8" fill="#3b2912" opacity=".52"/><g${on?'':' opacity=".45"'}><path d="M22 46C22 28 32 22 44 22H84C96 22 106 28 106 46L112 61C114 68 105 71 99 66L88 53C85 50 82 49 78 49H50C46 49 43 50 40 53L29 66C23 71 14 68 16 61Z" fill="#e3d8bd"/><path d="M35 30v12M29 36h12" stroke="#a3946d" stroke-width="4"/><g fill="#a3946d"><circle cx="93" cy="30" r="3"/><circle cx="99" cy="36" r="3"/><circle cx="93" cy="42" r="3"/><circle cx="87" cy="36" r="3"/><circle cx="51" cy="46" r="6"/><circle cx="77" cy="46" r="6"/></g><rect x="47" y="17" width="34" height="10" rx="5" fill="#3b2912"/></g>${bar}${on?'':'<path d="M48 44l12-10M68 27l12-10" stroke="#f7ead0" stroke-width="4"/>'}</svg>${words||low||!on?`<span>${on&&words?name+' 연결됨':''}${text?`<small>${text}</small>`:''}</span>`:''}</div>`)
 }
 // 어느 화면이든 조이스틱만으로 고른다. 십자키는 그쪽에 있는 가장 가까운 단추로 옮기고, X는 누르고, 동그라미는 뒤로 간다.
-const padList=()=>[...el('panel').querySelectorAll('button,input,select'),...(at==='decor'?el('points').querySelectorAll('.tag'):[]),...el('floor').querySelectorAll('button,input,select'),...el('sharing').querySelectorAll('button'),...el('menu').querySelectorAll('button')].filter(b=>!b.disabled&&b.offsetParent)
+// 옆 벽의 목록은 벽에 비추지 않으므로 넣지 않는다. 동그라미로 처음 화면에 가면 같은 것이 다 있다.
+const padList=()=>[...el('panel').querySelectorAll('button,input,select'),...(at==='decor'?el('points').querySelectorAll('.tag'):[]),...el('floor').querySelectorAll('button,input,select'),...el('sharing').querySelectorAll('button')].filter(b=>!b.disabled&&b.offsetParent)
 function padNext(list,now,dx,dy){
   const box=e=>(e.type==='checkbox'||e.type==='radio'?e.closest('label')||e:e).getBoundingClientRect(),r=box(now);let best=null,least=Infinity
   for(const b of list){
@@ -1523,25 +1843,40 @@ function padNext(list,now,dx,dy){
   return best
 }
 // 크롬은 조이스틱 단추로는 새 창, 파일 고르기, 화면 공유를 열어 주지 않는다.
-const HAND_ONLY=b=>/^(wall|real|fix-wall|relay|open|take|share|switch|file|load|photo|choose|battery)$/.test(b.dataset.id)||(at!=='play'&&b.dataset.id==='resume')
+const HAND_ONLY=b=>/^(open|take|share|switch|file|load|photo|choose|battery)$/.test(b.dataset.id)||(at!=='play'&&b.dataset.id==='resume')
+// 처음에 골라 둘 단추
+const chief=()=>el('panel').querySelector('.big,[aria-pressed=true],.thing:not(:disabled),.row')||el('floor').querySelector('.main:not(:disabled)')||padList()[0]
+const lead=id=>(id&&padList().find(b=>b.dataset.id===id)||chief())?.focus()
 function padMenu(p){
-  const list=padList(),now=document.activeElement,here=list.includes(now),main=el('panel').querySelector('.big,[aria-pressed=true],.thing:not(:disabled)')||el('floor').querySelector('.main:not(:disabled)')||list[0]
-  const focus=b=>{document.body.classList.add('padnav');b?.focus()},dx=(p.right?1:0)-(p.left?1:0),dy=(p.down?1:0)-(p.up?1:0)
+  const list=padList(),here=boardOn()||list.includes(document.activeElement),main=chief(),now=list.includes(document.activeElement)?document.activeElement:main
+  const focus=b=>{document.body.classList.add('padnav');fresh=false;b?.focus()},dx=(p.right?1:0)-(p.left?1:0),dy=(p.down?1:0)-(p.up?1:0)
   if(dx||dy){
     if(!here) return focus(main)
+    if(dx&&now.turn){document.body.classList.add('padnav');return now.turn(dx)}
     if(dx&&now.type==='range'){now[dx<0?'stepDown':'stepUp'](4);return now.dispatchEvent(new Event('input'))}
     if(dx&&now.tagName==='SELECT'){const i=now.selectedIndex+dx;if(now.options[i]){now.selectedIndex=i;now.dispatchEvent(new Event('change'))}return}
     return focus(padNext(list,now,dx,dy))
   }
   if(p.confirm){
-    if(!here&&!who) return focus(main) // 무엇이 눌릴지 먼저 보인다
-    const b=here?now:main;if(!b) return
+    if(!here) return focus(main) // 무엇이 눌릴지 먼저 보인다
+    const b=now;if(!b) return
+    document.body.classList.add('padnav')
     if(HAND_ONLY(b)&&!navigator.userActivation?.isActive) return say('크롬이 조이스틱으로는 열어 주지 않아요. 이 단추만 마우스로 눌러 주세요')
     remote.used();b.click()
-  }else if(p.back||p.options) padBack()
+  }else if(p.back) padBack()
+  // OPTIONS는 열린 메뉴를 한 번에 닫고, 닫혀 있으면 옵션을 연다. 만들던 캐릭터는 한 단계씩만 돌아간다.
+  else if(p.options){if(who?/^(make|draw|foot|hand|name)$/.test(who):shooting||focusing||(youtube&&!input)) padBack();else visit(who?null:'opts')()}
+}
+// 영상이 나오는 동안: X는 멈추고 잇기, 왼쪽 오른쪽은 10초씩, 동그라미와 OPTIONS는 메뉴
+function padFilm(p){
+  const film=input===video&&!video.srcObject
+  if(p.back||p.options||(p.confirm&&!film)) return visit('pause')()
+  if(p.confirm) return video.paused?video.play().catch(()=>{}):video.pause()
+  if(film&&(p.left||p.right)) video.currentTime+=p.right?10:-10
 }
 function padBack(){
-  if(at==='play'&&who) return ({pause:visit(null),pick:visit(null),modes:visit(null),pieces:visit('modes'),make:visit('pick'),draw:visit('make'),foot:visit(editing?'pick':'make'),hand:visit('foot'),name:visit('hand')})[who]?.()
+  if(who==='lost') padGone=false
+  if(who) return visit(parent())()
   const id=at==='decor'?tray&&'close':at==='video'?youtube&&!input&&'back':at==='fix'?focusing&&'focus-done':at==='measure'&&shooting&&'stop',b=id&&el('floor').querySelector(`[data-id="${id}"]`)
   if(b) return b.click()
   if(at!=='home') go('home')
@@ -1549,14 +1884,33 @@ function padBack(){
 // 옛 input.js에 buttons()가 없을 때도 표준 배치 조이스틱은 밝힌다.
 const RAW=['cross','circle','square','triangle','l1','r1','l2','r2','share','options','l3','r3','dpad','dpad','dpad','dpad',null,'touch']
 const padButtons=()=>remote.buttons?.()||[...navigator.getGamepads?.()||[]].filter(Boolean).flatMap(p=>[...p.buttons.map((b,i)=>b.pressed&&RAW[i]),Math.hypot(p.axes[0],p.axes[1])>.4&&'ls',Math.hypot(p.axes[2],p.axes[3])>.4&&'rs']).filter(Boolean)
+// Keep sampling short taps between slow video frames. pressed() shares edge state.
+setInterval(()=>{shareTick();if(tube&&at==='video'&&!who&&!pal?.on) remoteTick()},32)
+// 영상에서의 SHARE와 P. 짧은 것은 뗄 때, 긴 것은 0.6초가 되는 순간 정한다. 다른 화면에서 누르고 온 것은 세지 않는다.
+let shareAt=0,shareWas=false,shareKey=false
+function shareTick(){
+  const down=shareKey||padButtons().includes('share'),now=performance.now(),live=at==='video'&&input&&!who
+  if(!live) shareAt=0
+  else if(down&&!shareWas) shareAt=now
+  else if(shareAt&&(!down||now-shareAt>=600)){const long=now-shareAt>=600;shareAt=0;safely(()=>long?palShow(!pal):palToggle())()}
+  shareWas=down
+  // 지난번에 함께 보던 사람에게는 영상이 나오면 알아서 앉아 있는다
+  if(live&&!pal&&palTried!==input&&localStorage.getItem('stay')==='1'&&(!tube||tubeAt.view==='watch')){palTried=input;safely(()=>palCall(pal=>pal.sit()))()}
+}
 function remoteTick(){
-  const p=remote.pressed();if(document.hidden) return
+  // 고르는 화면에서는 방향을 누르고 있으면 이어서 움직인다
+  const p=remote.pressed(byMenu()?200:tube&&at==='video'?tubeAt.view==='search'?120:200:0);if(document.hidden) return
+  if(Object.values(p).some(Boolean)){const slept=asleep();wake();if(slept){fresh=false;document.body.classList.add('padnav');return}}
+  if(who==='help'){if(remote.pad().connected) shine(padButtons());if(p.back||p.options) p.back?padBack():visit(null)();return}
+  if(who) return padMenu(p)
+  if(at==='video'&&input){
+    if(p.share) return
+    if(pal?.on) return p.options?visit('pause')():p.touch&&safely(nextCharacter)() // 조이스틱은 캐릭터에게만 간다
+    return tube?padTube(p):padFilm(p)
+  }
   if(at==='decor'&&ready()) return padDecor(p)
   if(at==='measure'&&fine&&wall&&!busy&&!shooting) return padWall(p)
-  if(at!=='play') return padMenu(p)
-  if(who==='help'){if(remote.pad().connected) shine(padButtons());if(p.options) back();return}
-  if((who&&who!=='lost')||(!game&&!who)) return padMenu(p)
-  if(who) return
+  if(at!=='play'||!game) return padMenu(p)
   if(game.over&&(p.confirm||p.back)) game.choose(p.confirm)
   else if(p.options) visit('pause')()
   else if(p.share) game.snap()
@@ -1572,28 +1926,39 @@ function roamKey(e){
 }
 const downKeys=new Set()
 addEventListener('keyup',e=>{downKeys.delete(e.code==='ShiftRight'?'ShiftLeft':e.code);if(who==='help'&&!remote.pad().connected) shine([...downKeys])})
-addEventListener('blur',()=>downKeys.clear())
+addEventListener('keyup',e=>{if(e.code==='KeyP'&&shareKey){shareKey=false;shareTick()}})
+addEventListener('blur',()=>{downKeys.clear();shareKey=false})
 
 /* 자판 */
 addEventListener('keydown',e=>{
   wake()
   document.body.classList.remove('padnav')
-  if(at==='play'&&who==='help'){
-    if(e.key==='Escape') return back()
+  if(at==='video'&&input&&!who&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.target.closest?.('input,select')){
+    if(e.code==='KeyP'&&tubeAt.view!=='search'){e.preventDefault();shareKey=true;return shareTick()}
+    if(pal?.on){if(e.key==='Escape') visit('pause')();if(e.key!=='Tab'&&!e.target.closest?.('button')) e.preventDefault();return}
+  }
+  if(tube&&at==='video'&&!who){ // 검색하는 동안의 자판은 tube.js가 받는다
+    const to={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',Enter:'ok',' ':'ok',Escape:'back','/':'search'}[e.key]
+    if(tubeAt.view!=='search'&&to&&!e.target.closest?.('button')){e.preventDefault();if(!e.repeat||/^Arrow/.test(e.key)) tubeSend(to,e.repeat)}
+    if(tubeAt.view==='search'||to) return
+  }
+  if(who==='help'){
+    if(e.key==='Escape') return padBack()
     downKeys.add(e.code==='ShiftRight'?'ShiftLeft':e.code)
     if(!remote.pad().connected) shine([...downKeys])
     if(/^(Space|Arrow|Key)/.test(e.code)&&!e.ctrlKey){e.preventDefault();return}
   }else if(at==='play'&&game&&!who){roamKey(e);if(!/^Digit|^Tab|^Enter/.test(e.code)&&e.code!=='Space') return;if(e.code==='Space'&&!e.target.closest('button')) return}
-  else if(at==='play'&&who&&who!=='lost'){
-    if(e.key==='Escape') return padMenu({back:true})
-    if((e.key==='ArrowUp'||e.key==='ArrowDown')&&!e.target.closest?.('input')){e.preventDefault();padMenu({up:e.key==='ArrowUp',down:e.key==='ArrowDown'});return}
+  else if(who||at==='home'){
+    if(e.key==='Escape'&&who) return padBack()
+    const way={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right'}[e.key]
+    if(way&&!e.target.closest?.('input,select')){e.preventDefault();return padMenu({[way]:true})}
   }
   const typing=e.target.closest?.('input,select,textarea')
   if(e.ctrlKey&&e.code==='KeyZ'&&!typing){el('floor').querySelector('[data-id=undo]')?.click();return e.preventDefault()}
   if(e.ctrlKey||e.altKey||e.metaKey||(typing&&e.target.type!=='range')) return
-  const n=['Digit1','Digit2','Digit3','Digit4','Digit5','Digit6'].indexOf(e.code)
+  const n=['Digit1','Digit2','Digit3','Digit4','Digit5','Digit6','Digit7'].indexOf(e.code)
   if(n>=0) return el('menu').querySelectorAll('button')[n].click()
-  if(e.code==='Space'&&!e.target.closest('button')){e.preventDefault();return (el('floor').querySelector('[data-id=pin],.main:not(:disabled)')||el('panel').querySelector('.big'))?.click()}
+  if(e.code==='Space'&&!e.target.closest('button')){e.preventDefault();return (el('floor').querySelector('[data-id=pin],.main:not(:disabled)')||el('panel').querySelector('.big,.row'))?.click()}
   if(e.key==='Escape'){
     if(shooting) el('floor').querySelector('[data-id=stop]')?.click()
     else if(at==='measure'&&fine){fine=false;say('');render()}
@@ -1611,6 +1976,7 @@ addEventListener('keydown',e=>{
 })
 let idle
 function wake(){
+  stir=performance.now()
   document.body.classList.remove('quiet');clearTimeout(idle)
   idle=setTimeout(()=>{if(at==='video'&&input===video&&!video.paused&&!dim&&!el('points').contains(document.activeElement)) document.body.classList.add('quiet')},3500)
 }

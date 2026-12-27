@@ -1,0 +1,10 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><title>빔control 끝</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-content:center;background:#122020;color:#f3e9d6;font:1.4rem sans-serif;text-align:center}</style>
+<p>빔control을 껐어요. 이 창은 닫아도 돼요.<br>다시 쓰려면 ‘열기.cmd’를 누르세요.</p>
+<script type="module">
+// 처음 화면의 끝내기에서 왔을 때만 끈다. 방문 기록으로 다시 열었을 때는 아무 일도 하지 않는다.
+if(sessionStorage.getItem("bye")){
+  sessionStorage.removeItem("bye")
+  fetch("/api/quit",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"}).catch(()=>{})
+}
+</script></html>

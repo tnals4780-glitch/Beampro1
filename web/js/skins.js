@@ -1015,7 +1015,7 @@ export const SKINS = [
   skin('water', '물결 빛', [['#12586a', '#5fc0c4', '#f2fbe8'], ['#1c4a3f', '#7fc59b', '#f6f5cf'], ['#7a3a1e', '#f0a04b', '#fff0c4']], paper('water', WATER, 0, null, 1.2)),
   skin('flow', '색이 흐르는 종이', [['#c9472f', '#f3e3c0', '#1f6f73', '#e9a83a'], ['#28536b', '#f0ead8', '#d98c5f', '#86b3a6'], ['#3d5c3a', '#e8d9a6', '#b34a38', '#f2efe0']], paper('flow', FLOW, 0, null, 1)),
   skin('leaves', '나뭇잎 그림자', [['#ffb866', '#ffe6b0', '#7a4a20'], ['#e8f0c8', '#a9d08a', '#2c4a2a'], ['#a9cfe6', '#f1f4ea', '#2b4560']], paper('leaves', LEAVES, 1024, leafTile, 0.72)),
-  skin('media', '내 사진과 영상', [['#ffffff'], ['#ffdcb0'], ['#c6e2ff']], paintMedia),
+  skin('media', '내 사진, 영상 채우기', [['#ffffff'], ['#ffdcb0'], ['#c6e2ff']], paintMedia),
   skin('text', '글씨', [['#b7352c', '#fbecca'], ['#1d5550', '#f5e2b4'], ['#f0b03f', '#2c2a26']], paintText),
   skin('christmas', '크리스마스 집', [['#b4473a', '#f6ead0', '#2d5f4c', '#ffcf5e'], ['#3f6f86', '#f4efe0', '#8c3530', '#ffd36b'], ['#d9a45b', '#fbf1da', '#7a3b2c', '#ffdd7a']], paintChristmas, HOUSE),
   skin('halloween', '할로윈 집', [['#46594d', '#f28a2a', '#28302b', '#e4ead2'], ['#6b4a3a', '#ffa53a', '#2b2320', '#efe3c8'], ['#3f5663', '#e8772e', '#232c33', '#dfe9e6']], paintHalloween, HOUSE)

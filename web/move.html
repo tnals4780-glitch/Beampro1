@@ -1,0 +1,72 @@
+﻿<!doctype html><meta charset=utf-8><title>빔control 방 옮기기</title>
+<body style="background:#161a24;color:white;font:26px sans-serif;padding:10vw">
+<p id="notice">저장한 방을 확인하고 있어요.</p>
+<script type=module>
+const mode=location.hash.slice(1,5),token=location.hash.slice(6)
+history.replaceState(null,'',location.pathname)
+async function post(name,data={}){
+ const r=await fetch('/api/move/'+name,{method:'POST',headers:{'Content-Type':'application/json','X-Move':token},body:JSON.stringify(data)})
+ if(!r.ok)throw Error()
+ return r.json()
+}
+const allowed=k=>/^(wall-(real|virtual)|media-m\d+|photos)$/.test(k)
+const setting=k=>/^(decor-(real|virtual)|spot-(real|virtual)|tint|character|plain|raised|tube|rumble|sound|taught|best-[a-z0-9-]+|seen-[a-z0-9-]+)$/.test(k)
+const req=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=no})
+const sleep=()=>new Promise(r=>setTimeout(r,350))
+async function encode(v){
+ if(v instanceof Blob)return {binary:await new Promise((ok,no)=>{const r=new FileReader;r.onload=()=>ok(r.result);r.onerror=no;r.readAsDataURL(v)})}
+ if(ArrayBuffer.isView(v))return {array:v.constructor.name,values:Array.from(v)}
+ if(Array.isArray(v))return Promise.all(v.map(encode))
+ if(v&&typeof v==='object')return Object.fromEntries(await Promise.all(Object.entries(v).map(async([k,x])=>[k,await encode(x)])))
+ return v
+}
+async function decode(v){
+ if(v?.binary?.startsWith?.('data:'))return (await fetch(v.binary)).blob()
+ if(v?.array&&Array.isArray(v.values)){
+  const ctor=[Float32Array,Float64Array,Uint8Array,Uint8ClampedArray,Uint16Array,Uint32Array,Int8Array,Int16Array,Int32Array].find(x=>x.name===v.array)
+  if(ctor)return new ctor(v.values)
+ }
+ if(Array.isArray(v))return Promise.all(v.map(decode))
+ if(v&&typeof v==='object')return Object.fromEntries(await Promise.all(Object.entries(v).map(async([k,x])=>[k,await decode(x)])))
+ return v
+}
+async function main(){
+ if(!token||!['take','send'].includes(mode))throw Error()
+ const exists=(await indexedDB.databases()).some(x=>x.name==='beamcontrol-room')
+ let db
+ if(exists||mode==='take'){
+  const open=indexedDB.open('beamcontrol-room',1)
+  open.onupgradeneeded=()=>open.result.createObjectStore('keep')
+  db=await req(open)
+ }
+ const store=()=>db.transaction('keep').objectStore('keep')
+ const keys=db?(await req(store().getAllKeys())).filter(allowed):[]
+ const settings=Object.keys(localStorage).filter(setting).map(k=>[k,localStorage.getItem(k)])
+ if(mode==='send'){
+  const records=[]
+  for(const k of keys)records.push([k,await encode(await req(store().get(k)))])
+  await post('send',{records,settings})
+  if(!keys.length&&!settings.length){notice.textContent='';window.close();return}
+  for(let i=0;i<280;i++){
+   if((await post('status')).ok){notice.textContent='옮겼어요. 이 창은 닫아도 돼요';return}
+   await sleep()
+  }
+  throw Error()
+ }
+ if(!keys.length&&!settings.length){
+  await post('begin')
+  let data
+  for(let i=0;i<290&&!data;i++){await sleep();data=(await post('get')).data}
+  if(!data)throw Error()
+  const records=await Promise.all(data.records.filter(([k])=>allowed(k)).map(async([k,v])=>[k,await decode(v)]))
+  const t=db.transaction('keep','readwrite')
+  for(const [k,v] of records)t.objectStore('keep').add(v,k)
+  await new Promise((ok,no)=>{t.oncomplete=ok;t.onabort=no})
+  for(const [k,v] of data.settings)if(setting(k)&&localStorage.getItem(k)===null)localStorage.setItem(k,v)
+ }
+ await post('finish')
+ location.replace('/index.html')
+}
+main().catch(()=>{notice.textContent='방을 옮기지 못했어요. 원래 방은 그대로 있어요.';if(mode==='take')setTimeout(()=>location.replace('/index.html'),2500)})
+</script>
+

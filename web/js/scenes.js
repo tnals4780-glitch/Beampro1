@@ -1029,7 +1029,7 @@ export const SCENES = {
     { id: 'glow', name: '빛나는 테두리', draw: drawBoxGlow }
   ],
   frame: [
-    { id: 'photo', name: '내 사진', draw: drawFramePhoto },
+    { id: 'photo', name: '사진 액자', draw: drawFramePhoto },
     { id: 'landscape', name: '살아 움직이는 풍경화', draw: drawFrameLandscape },
     { id: 'nightsky', name: '밤하늘 창', draw: drawFrameNightsky }
   ],

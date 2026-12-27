@@ -2,7 +2,8 @@ const POSE_LABELS = {
   jump: '뛰기', fall: '떨어지기', wobble: '버티기',
   dash: '달리기', rope: '줄 쏘기', climb: '오르기', hang: '매달리기', glide: '날개', crouch: '웅크리기', greet: '인사',
   roll: '구르기', throw: '빛 던지기',
-  flip: '공중제비', burst: '치고 나가기', slam: '내려찍기', kick: '벽 차기'
+  flip: '공중제비', burst: '치고 나가기', slam: '내려찍기', kick: '벽 차기',
+  watch: '함께 보기', 'watch-look': '돌아보기', 'watch-snack': '간식 먹기', 'watch-clap': '손뼉'
 }
 // 그림 한 장으로 그리는 동작과, 그림이 없을 때 코드가 몸을 움직여 흉내 내는 동작(같은 차례)
 const SINGLE_POSES = Object.keys(POSE_LABELS)
@@ -212,6 +213,30 @@ function paintKnot(ctx, x, y, angle, viewH, color, flat) {
   ctx.fill()
 }
 
+// 간식: 앞에 놓인 종이 봉지에서 한 알씩 입으로 올라온다. r은 봉지 크기다.
+function paintSnack(ctx, x, y, mouthX, mouthY, r, age) {
+  ctx.fillStyle = '#fff1dc'
+  for (const [dx, dy] of [[-0.45, -1.05], [0.05, -1.25], [0.5, -1.05]]) { ctx.beginPath(); ctx.arc(x + dx * r, y + dy * r, r * 0.36, 0, Math.PI * 2); ctx.fill() }
+  for (let i = 0; i < 4; i++) {
+    const a = -1 + i / 2, b = a + 0.5
+    ctx.fillStyle = i % 2 ? '#fff1dc' : '#d9573f'
+    ctx.beginPath(); ctx.moveTo(x + a * r * 0.85, y - r); ctx.lineTo(x + b * r * 0.85, y - r); ctx.lineTo(x + b * r * 0.6, y); ctx.lineTo(x + a * r * 0.6, y); ctx.fill()
+  }
+  const k = Math.min(1, (age % 1) / 0.6)
+  if (age % 1 > 0.7) return // 입에 넣고 씹는 동안
+  ctx.fillStyle = '#fff1dc'
+  ctx.beginPath(); ctx.arc(x + (mouthX - x) * k, y - r + (mouthY - y + r) * k - r * Math.sin(Math.PI * k), r * 0.34, 0, Math.PI * 2); ctx.fill()
+}
+// 손뼉 소리 대신 튀는 짧은 선 세 개
+function paintClap(ctx, x, y, r, dir, age) {
+  if (Math.sin(age * 9) < 0.35) return
+  ctx.strokeStyle = '#fff1dc'; ctx.lineWidth = r * 0.28; ctx.lineCap = 'round'
+  for (const a of [-2.1, -1.4, -0.7]) {
+    const c = Math.cos(a) * dir, s = Math.sin(a)
+    ctx.beginPath(); ctx.moveTo(x + c * r, y + s * r); ctx.lineTo(x + c * r * 1.8, y + s * r * 1.8); ctx.stroke()
+  }
+}
+
 function makeCharacter(v, images) {
   const poses = { stand: [images.stand], walk: images.walk }
   for (const key of SINGLE_POSES) poses[key] = images[key] ? [images[key]] : []
@@ -226,14 +251,23 @@ function makeCharacter(v, images) {
   function settle(viewW, viewH, s) {
     const pose = poses[s.pose] ? s.pose : 'stand'
     const own = poses[pose]
-    const list = own.length ? own : poses[BORROW[pose]]?.length ? poses[BORROW[pose]] : poses.stand
+    const seated = pose.startsWith('watch') // 영상을 함께 보는 네 그림. 없으면 watch, 웅크리기, 서기 차례로 빌린다
+    const list = own.length ? own : seated ? [pose === 'watch-look' ? [] : poses.watch, poses.crouch, poses.stand].find(l => l.length) : poses[BORROW[pose]]?.length ? poses[BORROW[pose]] : poses.stand
     const image = list.length > 1 ? list[Math.abs(Math.floor(s.phase || 0)) % list.length] : list[0]
     let facing = (s.facing ?? 1) < 0 ? -1 : 1
     const time = s.time || 0
     const phase = s.phase || 0
     let tilt = s.tilt || 0
     let sx = 1, sy = 1, sway = 0, spin = 0
-    if (!own.length) {
+    if (seated) {
+      sy = 1 + 0.018 * Math.sin(time * 1.7) // 숨쉬기
+      if (pose === 'watch-clap') sy += 0.05 * Math.abs(Math.sin((s.age || 0) * 9))
+      if (list === poses.stand) { sx = 1.08; sy *= 0.8 }
+      // 뒷모습이 없으면 뒤로 기대어 올려다보고, 이쪽을 볼 때는 몸을 돌린다
+      if (!own.length && pose === 'watch-look') facing = -facing
+      else if (list !== own && list !== poses.watch || pose === 'watch' && !own.length) tilt -= 0.17 * facing
+      if (!own.length && pose === 'watch-snack') sway = 0.04 * Math.sin((s.age || 0) * 12)
+    } else if (!own.length) {
       // 그림이 없는 동작: 서기 그림 하나를 접고 늘이고 흔들어 흉내 낸다.
       if (pose === 'walk') {
         tilt += 0.08 * facing
@@ -340,6 +374,11 @@ function makeCharacter(v, images) {
       ctx.drawImage(image, -fx * image.width, -fy * image.height, image.width, image.height)
     }
     ctx.restore()
+    if (!own.length && (pose === 'watch-snack' || pose === 'watch-clap')) {
+      const near = 0.3 * dh / dw, r = dh * 0.11, [mx, my] = where(fx + near * 0.5, fy - 0.62), age = s.age || 0
+      if (pose === 'watch-snack') paintSnack(ctx, px + facing * dh * 0.42, py, mx, my, r, age)
+      else paintClap(ctx, ...where(fx + near, fy - 0.66), r, facing, age)
+    }
     const rope = s.rope
     if (rope && Number.isFinite(rope.x) && Number.isFinite(rope.y)) {
       const [hx, hy] = where(hand[0], hand[1])
@@ -416,7 +455,7 @@ function shape(width, height, render) {
 const MORI_W = 70
 const MORI_H = 96
 const MORI_SOLE = 95.5 // 두 다리 둥근 끝의 실제 발바닥 높이 (네모 상자 96 안)
-const MORI_COLOR = { body: '#ffc9a1', ear: '#e58f66', eye: '#1b1512' }
+const MORI_COLOR = { body: '#ffc9a1', back: '#eaa97e', ear: '#e58f66', eye: '#1b1512' }
 const MORI_PATH = {
   torso: 'M8 13C20 7 32 8 45 3L66 25C64 40 69 53 66 71L54 73L38 75H29L14 73L3 70C6 52 2 30 8 13Z',
   legR: 'M54 70L54 73L55 91C55 97 39 97 39 91L38 75L38 71Z',
@@ -551,11 +590,45 @@ function moriShape(spec) {
   })
 }
 
+// 영상을 함께 보는 모리. 화면(오른쪽 위)을 올려다보는 비스듬한 뒷모습이고, 돌아볼 때만 두 눈이 보인다.
+function moriWatch(kind) {
+  return shape(MORI_W, MORI_H, (ctx, w, h, s = {}) => {
+    const age = s.age || 0, time = s.time || 0, look = kind === 'watch-look', clap = kind === 'watch-clap', snack = kind === 'watch-snack'
+    const line = (width, ...pts) => { ctx.lineWidth = width; ctx.beginPath(); pts.forEach((p, i) => ctx[i ? 'lineTo' : 'moveTo'](...p)); ctx.stroke() }
+    ctx.save()
+    ctx.scale(w / MORI_W, h / MORI_H)
+    ctx.lineCap = ctx.lineJoin = 'round'
+    for (const [x, y] of [[8, -7], [20, -4]]) { // 화면 쪽으로 뻗은 두 다리
+      ctx.save(); ctx.translate(x + 35, y + 93); ctx.rotate(-1.45); ctx.translate(-21.5, -75); fillSvg(ctx, MORI_PATH.legL, MORI_COLOR.body); ctx.restore()
+    }
+    if (snack) paintSnack(ctx, 94, MORI_SOLE, 62, 65, 12, age) // 기울지 않은 바닥에 놓는다
+    ctx.translate(35, 95); ctx.rotate(look ? 0 : -0.13); ctx.translate(-35, -77)
+    fillSvg(ctx, MORI_PATH.torso, look ? MORI_COLOR.body : MORI_COLOR.back)
+    if (!look) fillSvg(ctx, 'M45 3L66 25C64 40 69 53 66 71L54 73C57 55 49 40 52 24Z', MORI_COLOR.body) // 화면 빛을 받는 얼굴 쪽
+    fillSvg(ctx, MORI_PATH.ear, MORI_COLOR.ear)
+    ctx.fillStyle = ctx.strokeStyle = MORI_COLOR.eye
+    const blink = time % 4.3 < 0.13 ? 0.12 : 1
+    if (look) for (const [x, y] of MORI_EYES) { ctx.beginPath(); ctx.ellipse(x - 2, y, MORI_EYE_R[0], MORI_EYE_R[1] * blink, 0, 0, Math.PI * 2); ctx.fill() }
+    else if (clap || snack && age % 1 > 0.7) line(3, [57, 40], [60, 36.5], [63, 40]) // 웃는 눈
+    else { ctx.beginPath(); ctx.ellipse(60.5, 38, 2.9, 6.2 * blink, 0.08, 0, Math.PI * 2); ctx.fill() }
+    ctx.strokeStyle = MORI_COLOR.body
+    if (clap) {
+      const gap = 9 * Math.max(0, -Math.sin(age * 9))
+      line(8, [62, 62], [79, 54 + gap]); line(8, [60, 50], [79, 47 - gap])
+      paintClap(ctx, 80, 48, 9, 1, age)
+    }
+    if (snack) {
+      line(8, [58, 62], [72, age % 1 < 0.6 ? 66 - 20 * (age % 1) : 56])
+    }
+    ctx.restore()
+  })
+}
+
 const moriPoses = {
   stand: moriShape('stand'),
   walk: [moriShape(0), moriShape(1)]
 }
-for (const key of [...SINGLE_POSES, 'sit']) moriPoses[key] = moriShape(key)
+for (const key of [...SINGLE_POSES, 'sit']) moriPoses[key] = key.startsWith('watch') ? moriWatch(key) : moriShape(key)
 
 export const defaultCharacterResource = {
   name: '모리',

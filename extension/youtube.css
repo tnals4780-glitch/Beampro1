@@ -1,0 +1,6 @@
+html{background:#0f0f0f}
+/* 재생기를 창에 꽉 채운다. 재생기 안의 단추, 광고, 출처는 그대로다. 유튜브의 물어보는 창은 이 위에 뜬다. */
+.beam-watch #movie_player{position:fixed!important;inset:0!important;z-index:2100!important;width:100vw!important;height:100vh!important;background:#000}
+.beam-watch{overflow:hidden!important}
+/* 처음 열 때 머리글이 나오기 전의 흰 바탕이 어두운 방에서 번쩍이지 않게 한다 */
+html:not([dark]):not(:has(ytd-masthead yt-icon)) body{filter:brightness(.1)}

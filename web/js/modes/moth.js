@@ -1,10 +1,13 @@
-﻿export const info={id:'moth',name:'나방 잡기',line:'빛을 지키고 종이 나방을 접어 보세요.',keys:{square:'달려서 작은 나방 잡기',l1:'굴러서 작은 나방 잡기',r1:'빛을 던져 나방 눈부시게 하기',r2:'숨는 나방 잡기, 큰 나방에 줄 걸기',cross:'줄 건 큰 나방 끌어내리기'}}
+﻿export const info={id:'moth',name:'나방 잡기',line:'방을 어둡게 하는 종이 나방을 모두 잡으세요.',keys:{square:'달려서 작은 나방 잡기',l1:'굴러서 작은 나방 잡기',r1:'빛을 던져 나방 눈부시게 하기',r2:'숨는 나방 잡기, 큰 나방에 줄 걸기',cross:'뛰기, 줄 건 큰 나방 끌어내리기'}}
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x))
-const waves=[
-  ['small','small','zig','small','zig','small'],
-  ['hide','small','zig','hide','zig','small','hide','zig'],
-  ['zig','hide','small','hide','zig','small','zig','hide','small','zig']
+// 함께 나오는 묶음. 뒤로 갈수록 수가 늘고 까다로운 것이 섞인다. 큰 나방은 마지막에 혼자 나온다.
+const groups=[
+  ['small','small'],['small','zig'],['small','hide'],['zig','small','small'],['hide','zig'],
+  ['small','hide','zig'],['zig','small','zig'],['hide','small','hide'],['zig','hide','small'],
+  ['zig','zig','hide'],['hide','small','zig'],['zig','hide','zig'],['hide','zig','small'],['queen']
 ]
+const REST=1.2 // 화면이 비면 이만큼(초) 뒤에 다음 묶음이 나온다
+const EACH=9 // 못 잡고 있어도 한 마리에 이만큼 지나면 다음 묶음이 나온다
 
 const TIRED=28 // 이만큼(초) 지나면 지쳐서 내려앉는다
 const LIGHTS=3 // 벽과 바닥에 함께 붙여 둘 수 있는 빛
@@ -17,8 +20,8 @@ export function create({game,objects=[],seed=1}){
     x:clamp((p[0][0]+p[1][0])/2,.1,.9),y:clamp((p[0][1]+p[1][1])/2,.18,.77)
   }))
   const moths=[],paper=[]
-  let wave=0,index=0,time=0,next=0,dark=.08,glow=0,last=-20,finished=false,disposed=false
-  let left=waves.flat().length+1 // 큰 나방까지 남은 수
+  let index=0,time=0,next=0,empty=0,caught=0,dark=.08,glow=0,last=-20,finished=false,disposed=false
+  let left=groups.flat().length
   let line=null,prevJump=false,hit=null
   const target={point:{x:0,y:0}} // 지금 줄로 낚을 수 있는 나방. 줄이 날아가는 동안에도 따라간다
   function spawn(kind){
@@ -35,6 +38,7 @@ export function create({game,objects=[],seed=1}){
     a.fold=.001
     left--
     a.hooked=false
+    caught=time
     glow=Math.min(1,glow+(time-last<10?.42:.18))
     last=time
     dark=Math.max(0,dark-.16)
@@ -51,15 +55,14 @@ export function create({game,objects=[],seed=1}){
     prevJump=press
     // 매달린 채로는 몸의 줄 대신 따로 낚는다
     const handy=input.rope&&game.state.rope&&!game.state.shot
-    if(time>=next){
-      if(index<waves[wave].length){
-        spawn(waves[wave][index++])
-        next=time+8
-      }else if(!moths.length){
-        if(wave<2){wave++;index=0;spawn(waves[wave][index++]);next=time+8}
-        else if(index===waves[wave].length){spawn('queen');index++}
-        else{finished=true;return}
-      }
+    empty=moths.some(a=>!a.fold)?0:empty+dt
+    if(index===groups.length){if(!moths.length){finished=true;return}}
+    else if(!index||empty>=REST||time>=next&&index<groups.length-1){
+      const group=groups[index++]
+      for(const kind of group)spawn(kind)
+      next=time+EACH*group.length
+      if(empty)caught=time
+      empty=0
     }
     let hook=null,best=Infinity,landing,near=Infinity,aimed=false
     // 지친 나방은 내 곁에 한 마리씩 떨어져 앉는다. 안내가 가리키는 가장 오래된 나방이 가장 가까이 앉고, 화면 끝에서는 안쪽 빈자리로 간다.
@@ -99,7 +102,7 @@ export function create({game,objects=[],seed=1}){
         tx+=.19*Math.sin(4*t)/aspect
         ty+=.11*Math.cos(3*t)
         if(dist(a,bx,by)<.24)tx=a.x+(a.x<bx?-.24:.24)/aspect
-        speed=.43
+        speed=.38+.012*index // 뒤로 갈수록 조금씩 빨라진다
       }else if(a.kind==='hide'){
         if(a.hidden){tx=a.home.x;ty=a.home.y+.03}
         else ty=a.home.y-.1
@@ -163,7 +166,7 @@ export function create({game,objects=[],seed=1}){
   // text는 노트북에, say는 벽에 잠깐 띄운다. say는 숨었다 나왔다 할 때마다 바뀌지 않게 한다.
   function hud(){
     const h=task(),a=moths.find(a=>!a.fold)
-    return {...h,count:left,say:!a||finished?'':a.kind==='hide'&&!a.hooked?'R2 / E로 줄을 걸어 잡으세요':h.text,now:!!a?.hooked}
+    return {...h,count:left,say:!a||finished?'':a.kind==='hide'&&!a.hooked?'R2 / E로 줄을 걸어 잡으세요':h.text,now:!!a?.hooked,stuck:time-caught>15}
   }
   function task(){
     const a=moths.find(a=>!a.fold)
@@ -171,15 +174,15 @@ export function create({game,objects=[],seed=1}){
     if(a.hooked)return {text:'X / 스페이스로 매달려 끌어내리세요'}
     if(a.kind==='hide'||a.stun)return {text:a.hidden?'종이 끝이 보이면 나올 때를 기다리세요':'R2 / E로 줄을 걸어 보세요'}
     if(a.kind==='queen')return {text:'큰 나방에 빛을 세 번 맞히세요'}
-    return {text:a.kind==='small'?'달려서 잡거나 빛을 던져 보세요':'R1 / R로 눈부시게 한 뒤 잡으세요'}
+    return {text:a.kind==='small'?'달려서 잡거나 R1 / R로 빛을 던져 보세요':'R1 / R로 눈부시게 한 뒤 잡으세요'}
   }
   function draw(ctx,w,h,layer){
     if(disposed)return
     ctx.save()
     if(layer==='back'){
       ctx.fillStyle='rgba(6,9,22,'+dark+')'
-      ctx.fillRect(0,0,w,h)
-      if(glow){ctx.fillStyle='rgba(255,207,107,'+glow*.17+')';ctx.fillRect(0,0,w,h)}
+      ctx.fillRect(-w,-h,3*w,3*h) // 놀이 자리 밖의 벽도 함께 어두워진다
+      if(glow){ctx.fillStyle='rgba(255,207,107,'+glow*.17+')';ctx.fillRect(-w,-h,3*w,3*h)}
       for(const a of paper)drawPaper(ctx,a,w,h,2.1,time)
     }else{
       const [x,y]=game.hand()

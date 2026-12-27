@@ -38,8 +38,13 @@ const DOUBLE = 300 // Shift를 이 안에(밀리초) 두 번 누르면 달리기
 const HANDLED = new Set([...LEFT, ...RIGHT, ...JUMP, ...DOWN, ...CROUCH, ...DASH, ...UP, ...GREET, ...ROPE, ...PAUSE,
   ...AIMING, ...ROLL, ...THROW, ...SIZE])
 const THRESHOLD = 0.35 // 이 이상 움직였거나 단추가 눌리면 "가운데가 아니다"
-const START = 0.5 // 스틱 걷기 시작 문턱
-const STOP = 0.25 // 스틱 걷기 멈춤 문턱 (시작보다 낮아서 가운데 근처 떨림에는 혼자 걷지 않는다)
+const START = 0.5 // 스틱 위아래 시작 문턱. 옆으로는 민 세기에서 옆이 차지하는 몫이다(위로 밀며 조금 기운 것은 걷기가 아니다)
+const STOP = 0.25 // 멈춤 문턱 (시작보다 낮아서 가운데 근처 떨림에는 혼자 걷지 않는다)
+const WALK = 0.2 // 옆으로 이만큼 밀면 천천히 걷기 시작하고
+const REST = 0.16 // 이 아래면 선다. 0.12까지 쏠린 낡은 스틱도 놓으면 선다
+const FULL = 0.85 // 이만큼 밀면 제 속도다. 끝까지 밀어도 1에 못 미치는 스틱이 있다
+const AGAIN = 400 // 메뉴에서 누르고 있으면 이만큼(밀리초) 뒤부터 이어서 움직인다
+const WAYS = ['up', 'down', 'left', 'right']
 const HOP = 0.7 // 스틱을 위로 이만큼 밀면 뛴다. 옆보다 HOP_LEAD만큼은 커야 하고
 const HOP_LEAD = 0.1
 const HOP_REARM = 0.4 // 이 아래로 돌아와야 다시 뛴다
@@ -108,9 +113,10 @@ export function createInput(win = globalThis) {
   let connected = false
   let name = '게임패드'
   let prev = { ...NO_PRESS }
+  let still = { way: '', at: 0 } // 메뉴에서 누르고 있는 쪽과 다음에 움직일 때
   const latch = new Map() // 패드마다 스틱 걷기 방향: -1 왼쪽, 1 오른쪽, 0 없음
   const latchY = new Map() // 패드마다 스틱 위아래: -1 위, 1 아래, 0 없음
-  const pushed = new Map() // 패드마다 스틱을 위로 민 채인지. 뛰지 못했어도 가운데로 돌아와야 다시 센다
+  const pushed = new Map() // 패드마다 스틱을 위로 민 채인로 뛰었는지. 내려야 다시 센다
   const edges = new Map() // 패드마다 지난번에 눌려 있던 한 번 누름 단추
   const watchers = new Set()
   let shiftAt = -Infinity
@@ -153,8 +159,10 @@ export function createInput(win = globalThis) {
     try { return (win.navigator?.getGamepads?.() || []).filter(Boolean) } catch { return [] }
   }
 
+  // 메뉴에서는 왼쪽 스틱도 십자키처럼 쓴다. 확실히 민 쪽 하나만 받고, 놓기 전에는 다시 세지 않는다.
   function pressedState(pads) {
     const s = { ...NO_PRESS }
+    const push = (v, other, was) => v > (was ? 0.4 : 0.6) && v > Math.abs(other)
     for (const p of pads) {
       const c = controlsOf(p)
       s.confirm = s.confirm || c.cross
@@ -162,10 +170,10 @@ export function createInput(win = globalThis) {
       s.options = s.options || c.options
       s.share = s.share || c.share
       s.touch = s.touch || c.touch
-      s.up = s.up || c.dpad.up
-      s.down = s.down || c.dpad.down
-      s.left = s.left || c.dpad.left
-      s.right = s.right || c.dpad.right
+      s.up = s.up || c.dpad.up || push(-c.stickY, c.stick, prev.up)
+      s.down = s.down || c.dpad.down || push(c.stickY, c.stick, prev.down)
+      s.left = s.left || c.dpad.left || push(-c.stick, c.stickY, prev.left)
+      s.right = s.right || c.dpad.right || push(c.stick, c.stickY, prev.right)
     }
     return s
   }
@@ -209,12 +217,21 @@ export function createInput(win = globalThis) {
     return dir
   }
 
-  // 스틱을 위로 확실히 민 순간 한 번만 참
+  // 옆으로 걷기. 방향은 -1, 0, 1이고 세기(0~1)는 스틱을 민 만큼이다.
+  function stroll(key, x, y) {
+    const far = Math.hypot(x, y), side = Math.abs(x), was = latch.get(key) || 0
+    let dir = Math.sign(x)
+    if (dir !== was ? side < WALK || side < far * START : side < REST || side < far * STOP) dir = 0
+    latch.set(key, dir)
+    return { dir, pace: dir && Math.min(1, 0.25 + 0.75 * Math.max(0, far - WALK) / (FULL - WALK)) }
+  }
+
+  // 스틱을 위로 확실히 밀면 한 번만 참. 걷다가 천천히 위로 돌려도 옆보다 커지는 때 뛴다.
   function stickHop(key, x, y) {
     if (y > -HOP_REARM) pushed.set(key, false)
-    if (y > -HOP || pushed.get(key)) return false
+    if (y > -HOP || pushed.get(key) || -y < Math.abs(x) + HOP_LEAD - 1e-9) return false
     pushed.set(key, true)
-    return -y >= Math.abs(x) + HOP_LEAD - 1e-9
+    return true
   }
 
   let keyAim = 0 // Q를 누르고 있는 동안 ←→로 고른 쪽. 화살표를 떼도 Q를 뗄 때까지 남는다
@@ -227,12 +244,12 @@ export function createInput(win = globalThis) {
     let crouch = false, dash = false, pause = false
     let aim = false, ropeHold = false
     const tap = {}
-    let aimX = 0, aimY = 0
+    let aimX = 0, aimY = 0, pace = 0
     let neutral = true
     for (const p of pads) {
       const c = controlsOf(p)
       const idx = p.index ?? 0
-      const dir = stickWalk(idx, c.stick)
+      const { dir, pace: push } = stroll(idx, c.stick, c.stickY)
       const dy = stickWalk('y' + idx, c.stickY)
       if (Math.abs(c.stick) > THRESHOLD || Math.abs(c.stickY) > THRESHOLD || c.anyButton || c.anyDpad) neutral = false
       // 누르고 있으면 한 번만: 지난번에 눌려 있지 않았을 때만 새 누름이다.
@@ -242,6 +259,7 @@ export function createInput(win = globalThis) {
       if (fresh) pushed.set(idx, true)
       const hop = stickHop(idx, c.stick, c.stickY) || c.dpad.up && !fresh && !was.dpad.up
       if (!padArmed) continue
+      pace = Math.max(pace, c.dpad.left || c.dpad.right ? 1 : push)
       left = left || dir < 0 || c.dpad.left
       right = right || dir > 0 || c.dpad.right
       up = up || dy < 0 || c.dpad.up
@@ -278,19 +296,25 @@ export function createInput(win = globalThis) {
       ropeHold: hasKey(ROPE) || ropeHold,
       ...tap,
       pause: hasKey(PAUSE) || pause,
+      pace: keyLeft || keyRight ? 1 : pace,
       aimX,
       aimY
     }
   }
 
   // 누르고 있어도 처음 한 번만 true. 화면 담당이 메뉴에서 쓴다.
-  function pressed() {
+  // every(밀리초)를 주면 한쪽을 누르고 있을 때 0.4초 뒤부터 그 간격으로 되풀이하고 again을 붙인다. X와 동그라미는 되풀이하지 않는다.
+  function pressed(every = 0) {
     const pads = poll()
     const out = { ...NO_PRESS }
     if (!pads.length) return out
     const cur = pressedState(pads)
     for (const k of Object.keys(out)) out[k] = cur[k] && !prev[k]
     prev = cur
+    const held = WAYS.filter(k => cur[k]), way = held.length === 1 ? held[0] : '', now = performance.now()
+    // 놀다가 메뉴를 열 때 밀고 있던 스틱은 놓았다 다시 밀어야 이어진다
+    if (way !== still.way || !every) still = { way, at: every ? now + AGAIN : Infinity }
+    else if (way && now >= still.at) { out[way] = out.again = true; still.at = now + every }
     return out
   }
 

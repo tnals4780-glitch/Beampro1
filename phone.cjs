@@ -1,4 +1,4 @@
-// Local API: named SSE events opened/photo/closed/answer/blocked. blocked = {message}.
+﻿// Local API: named SSE events opened/photo/closed/answer/blocked. blocked = {message}.
 const http=require('node:http'),path=require('node:path'),fs=require('node:fs')
 const run=require('node:util').promisify(require('node:child_process').execFile)
 const system=path.join(process.env.SystemRoot||'C:\\Windows','System32')
@@ -110,16 +110,17 @@ module.exports=function createPhone(findWifi=wifi,ttl=600000,snapshot=findWifi==
     return current
   }
   refresh()
-  async function start(){
+  async function start(search=false){
     const network=refresh()
     blocked=null
+    if(active&&(active.search!==search||active.status.state==='done'))stop()
     if(active)return active.info
     if(pending)return pending
     const opening=(async()=>{
       if(!network.address)await network.ready
       const ip=network.ip||network.address
       if(network.error||check!==network)throw Error(network.error||changed)
-      const s={ip,ticket:token(),status:wait,html:fs.readFileSync(path.join(__dirname,'web','phone.html'))}
+      const s={search,ip,ticket:token(),status:wait,html:fs.readFileSync(path.join(__dirname,'web',search?'search-phone.html':'phone.html'))}
       const server=s.server=http.createServer({requestTimeout:60000,headersTimeout:10000},(req,res)=>{
         res.setHeader('Cache-Control','no-store')
         res.setHeader('Referrer-Policy','no-referrer')
@@ -156,6 +157,13 @@ module.exports=function createPhone(findWifi=wifi,ttl=600000,snapshot=findWifi==
     if(h['x-beam']!==s.key)return h['x-ticket']===s.ticket?json(res,{state:'moved'},409):deny()
     if(url==='/status'&&method==='GET')return json(res,s.status)
     if(method!=='POST')return deny()
+    if(s.search){
+      if(url!=='/query')return deny()
+      const text=(await read(req,512)).toString().trim()
+      if(!text||text.length>100||s!==active||h['x-beam']!==s.key)return deny()
+      emit('query',{text})
+      return json(res,{ok:true})
+    }
     if(url==='/photo'&&!s.busy&&!s.photo&&['wait','retry'].includes(s.status.state)){
       s.busy=true
       let bytes
@@ -190,8 +198,13 @@ module.exports=function createPhone(findWifi=wifi,ttl=600000,snapshot=findWifi==
         await run(path.join(system,'DisplaySwitch.exe'),['/extend'],{windowsHide:true,timeout:10000})
         return json(res,{ok:true})
       }
+      if(post&&route==='phone/search')return json(res,await start(true))
+      if(post&&route==='phone/search-stop'){if(active?.search)stop();return json(res,{ok:true})}
       if(post&&route==='phone/start')return json(res,await start())
-      if(post&&route==='phone/stop'){stop();return json(res,{ok:true})}
+      if(post&&route==='phone/stop'){
+        // 노트북에서 다 맞췄다고 했으면 휴대폰이 그 말을 듣고 갈 틈을 준다
+        const s=active;if(s?.status.state==='ok'){s.status={state:'done',message:'됐어요. 이 창을 닫아 주세요.'};setTimeout(()=>{if(active===s)stop()},3000).unref()}else stop()
+        return json(res,{ok:true})}
       if(get&&route==='phone/events'){
         res.writeHead(200,{'Content-Type':'text/event-stream'})
         res.write(': ready\n\n')
@@ -222,3 +235,4 @@ module.exports=function createPhone(findWifi=wifi,ttl=600000,snapshot=findWifi==
     }
   }
 }
+

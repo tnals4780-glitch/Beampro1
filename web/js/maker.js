@@ -46,7 +46,7 @@ export async function importImage(file,{remove=true,name='내 캐릭터',hand,ba
   }
   if(!poses||typeof poses!=='object'||Array.isArray(poses))throw Error('동작별 그림을 확인하세요.')
   for(const [key,src] of Object.entries(poses)){
-    if(!['dash','rope','climb','hang','glide','crouch','greet','roll','throw','flip','burst','slam','kick'].includes(key)||typeof src!=='string'||!src.trim())
+    if(!['dash','rope','climb','hang','glide','crouch','greet','roll','throw','flip','burst','slam','kick','watch','watch-look','watch-snack','watch-clap'].includes(key)||typeof src!=='string'||!src.trim())
       throw Error(key+' 동작 그림을 확인하세요.')
   }
   const bad='그림을 읽지 못했습니다. 그림 파일인지, 손상되지 않았는지 확인하고 다시 골라 주세요.'

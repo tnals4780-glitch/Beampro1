@@ -711,6 +711,7 @@ export function createGame({ platforms, character, aspect: givenAspect } = {}) {
     for (const k of TAPS) was[k] = !!inp[k]
     let dir = (inp.right ? 1 : 0) - (inp.left ? 1 : 0)
     const stick = dir
+    const pace = Number.isFinite(inp.pace) && dir ? inp.pace : 1 // 스틱을 민 만큼. 그냥 걷기에만 곱한다
     const jumpHeld = !!inp.jump
     const downHeld = !!inp.down
     const upHeld = !!inp.up
@@ -830,7 +831,7 @@ export function createGame({ platforms, character, aspect: givenAspect } = {}) {
       s.holdTime = 0
       s.vy = power ? -Math.sqrt(2 * PHYSICS.gravity * (APEX + PHYSICS.chargeRise * power)) : -PHYSICS.jumpSpeed
       carry = far || rollFast > 0
-      s.vx = carry ? dir * Math.max(rollFast * 0.9, far ? PHYSICS.leap : 0) : dir * PHYSICS.walk
+      s.vx = carry ? dir * Math.max(rollFast * 0.9, far ? PHYSICS.leap : 0) : dir * PHYSICS.walk * (dashHeld ? 1 : pace)
       if (far) leapTime = 0.3
       rollTime = rollFast = burstTime = chargeTime = chargeKeep = 0
       s.gliding = false
@@ -895,7 +896,7 @@ export function createGame({ platforms, character, aspect: givenAspect } = {}) {
             s.y = lineY(line, s.x)
           } else {
             const sp = rolling && rollFast ? rollFast * (1 - 0.3 * s.turn) : bursting ? PHYSICS.burst
-              : PHYSICS.walk * (rolling ? PHYSICS.roll : dashHeld ? PHYSICS.dash : 1)
+              : PHYSICS.walk * (rolling ? PHYSICS.roll : dashHeld ? PHYSICS.dash : pace)
             if (dir) s.facing = dir
             s.vx = dir * sp
             if (dir) {
@@ -929,7 +930,7 @@ export function createGame({ platforms, character, aspect: givenAspect } = {}) {
     } else if (jumpPressed && coyote > 0) {
       jump()
     } else {
-      fly(dt, dir, { stick, jumpHeld: jumpHeld && !fresh, crossPressed: crossPressed && !fresh, crouchPressed: crouchPressed && !fresh, downHeld, dashHeld, bursting })
+      fly(dt, dir, { stick, pace, jumpHeld: jumpHeld && !fresh, crossPressed: crossPressed && !fresh, crouchPressed: crouchPressed && !fresh, downHeld, dashHeld, bursting })
     }
     if (bursting && burstTime > 0) {
       burstTime = ease(burstTime)
@@ -953,7 +954,7 @@ export function createGame({ platforms, character, aspect: givenAspect } = {}) {
       s.turn = flip.turns * k
       if (k >= 1) flip = null
     }
-    pose(dir, crouchHeld, dashHeld, dt, downHeld)
+    pose(dir, crouchHeld, dashHeld, dt, downHeld, pace)
 
     if (press.throw) throwSpark(aimX, aimY, alen)
     if (throwTime > 0 && ['stand', 'walk', 'dash', 'jump', 'fall'].includes(s.pose)) s.pose = 'throw'
@@ -977,7 +978,7 @@ export function createGame({ platforms, character, aspect: givenAspect } = {}) {
   }
 
   // 줄 없이 공중에 있는 한 걸음
-  function fly(dt, dir, { stick, jumpHeld, crossPressed, crouchPressed, downHeld, dashHeld, bursting }) {
+  function fly(dt, dir, { stick, pace, jumpHeld, crossPressed, crouchPressed, downHeld, dashHeld, bursting }) {
     const s = state
     // 벽 차기: 화면 끝에 닿은 직후 X
     if (crossPressed && wallTime > 0) {
@@ -1022,7 +1023,7 @@ export function createGame({ platforms, character, aspect: givenAspect } = {}) {
           if (s.vx * stick >= 0) carry = false
         } else if (stick && with_ < PHYSICS.walk) s.vx = stick * PHYSICS.walk
         if (s.gliding && Math.abs(s.vx) > PHYSICS.walk * PHYSICS.dash) s.vx -= Math.sign(s.vx) * dt
-      } else s.vx = dir * PHYSICS.walk * (dashHeld || s.gliding ? PHYSICS.dash : 1)
+      } else s.vx = dir * PHYSICS.walk * (dashHeld || s.gliding ? PHYSICS.dash : pace)
       s.vy = Math.min(s.vy + PHYSICS.gravity * dt, s.gliding ? PHYSICS.glideFall : PHYSICS.maxFall)
     }
     const px = s.x, py = s.y
@@ -1090,7 +1091,7 @@ export function createGame({ platforms, character, aspect: givenAspect } = {}) {
   }
 
   // 지금 하는 일에 맞는 자세와 기울임, 늘어남. 움직임에는 영향을 주지 않는다.
-  function pose(dir, crouchHeld, dashHeld, dt, downHeld) {
+  function pose(dir, crouchHeld, dashHeld, dt, downHeld, pace) {
     const s = state, f = s.facing
     s.tilt = 0
     s.lean = 0
@@ -1113,7 +1114,7 @@ export function createGame({ platforms, character, aspect: givenAspect } = {}) {
       else if (greetTime > 0) s.pose = 'greet'
       else if (dir) {
         s.pose = dashHeld ? 'dash' : 'walk'
-        s.phase += dt * 7
+        s.phase += dt * 7 * (dashHeld ? 1 : Math.sqrt(pace)) // 천천히 걸으면 발도 천천히 나간다
       } else {
         s.pose = idleTime >= PHYSICS.sitAfter ? 'sit' : 'stand'
         if (downHeld) s.stretch -= 0.14 // 더 내려갈 데가 없다: 몸만 살짝 낮춘다

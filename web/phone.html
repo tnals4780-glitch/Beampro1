@@ -76,6 +76,7 @@ async function poll(id){
     if(!['wait','retry'].includes(s.state))localError=''
     if(localError)show('retry',localError)
     else show(s.state,s.message)
+    if(s.state==='done')return
   }catch{
     if(id!==revision)return
     if(++misses>3)show('offline','같은 Wi-Fi인지 확인해 주세요. 연결이 끝났다면 노트북에서 새 QR을 열어 주세요.')

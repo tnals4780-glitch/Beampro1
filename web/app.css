@@ -17,9 +17,9 @@ h1{font-size:2.7rem;line-height:1.3;letter-spacing:-.02em;text-wrap:balance}
 /* 옆 벽의 메뉴. 가까운 쪽이 조금 큰 정도로만 기울인다. */
 #menu{position:fixed;left:3%;top:4%;width:18%;transform:perspective(60rem) rotateY(13deg);transform-origin:0 40%;transition:left .4s,top .4s,width .4s,transform .4s,opacity .5s}#menu b,#menu button{transition:font-size .4s,padding .4s,margin .4s}
 #menu b{display:block;font:400 1.35rem var(--h);color:var(--soft);margin:0 0 1.4rem .8rem}
-#menu button{display:block;font-size:1.95rem;line-height:1.2;padding:.62rem 1.1rem .62rem .8rem;color:var(--soft);white-space:nowrap}
+#menu button{display:block;font-size:1.95rem;line-height:1.2;padding:.5rem 1.1rem .5rem .8rem;color:var(--soft);white-space:nowrap}
 #menu button:hover{color:var(--text)}
-#menu [aria-current]{background:var(--lamp);color:var(--lamp-ink)}#menu [aria-current]:hover{color:var(--lamp-ink)}
+#menu [aria-current]{color:var(--text)}
 .work #menu{left:.6%;top:2%;width:12%;transform:none}
 .work #menu b{font-size:1.1rem;margin:0 0 1rem .6rem}
 .work #menu button{font-size:1.3rem;padding:.6rem .6rem}
@@ -76,7 +76,7 @@ select,textarea,input[type=text]{background:var(--shade);color:var(--text);borde
 #floor,#status,#planes{transition:opacity .5s}#beamer{transition:opacity .5s,left .4s,top .4s,width .4s,height .4s}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 @media(max-width:900px){#menu button{font-size:1.4rem}#floor{overflow-x:auto}}
-.hint{font-size:1.15rem;white-space:nowrap}
+.hint{font-size:1.15rem}
 .mover{cursor:move;touch-action:none;box-shadow:inset 0 0 0 .14rem var(--lamp);opacity:.85}.mover:focus-visible{outline-offset:-.35rem}
 .dot.now::before,.dot:focus::before{background:linear-gradient(var(--shade),var(--shade)) 50%/60% .16rem no-repeat,linear-gradient(var(--shade),var(--shade)) 50%/.16rem 60% no-repeat,var(--lamp)}
 #panel.guide{width:38%;left:2%;top:3%;max-height:94%;padding:1.1rem 1.4rem;gap:.8rem}#panel.guide h1{font-size:1.75rem}#panel.guide ol{padding-left:1.4em;display:grid;gap:.55rem;font-size:1.12rem;color:var(--soft)}#panel.guide .now{color:var(--lamp);font-size:1.22rem}#panel.guide svg{width:100%;min-height:0;flex:0 1 auto;max-height:11rem}
@@ -113,4 +113,27 @@ fieldset{border:0;padding:0;margin:0}legend{float:left;margin-right:.8rem}.ink{w
 #sharing{position:fixed;right:calc(100% - var(--r) + .5%);top:0;height:var(--t);display:flex;align-items:center;gap:.7rem;font-size:1.1rem;white-space:nowrap}#sharing .btn{padding:.3rem .8rem;background:var(--shade)}#sharing .btn:hover{background:var(--side)}.sharing #status{right:26rem}
 #panel.wear .more{position:sticky;bottom:-.8rem;margin:0 -.8rem -.8rem;padding:.35rem;text-align:center;background:var(--lamp);color:var(--lamp-ink);font-size:1.05rem;pointer-events:none}
 #panel.fix{gap:.8rem}
-@media(max-height:640px){#panel:not(.wear):not(.fix):not(.help){padding:1rem 1.6rem;gap:.7rem}#panel.half:not(.help) h1{font-size:1.75rem}#panel.half .rows button{padding-top:.38rem;padding-bottom:.38rem}#panel.half .rows:has(>:nth-child(8)) button{padding-top:.2rem;padding-bottom:.2rem}#panel.shapes .thing svg{height:12.5vh}#panel.shapes .thing b{margin-top:.2rem}#panel.fix{padding:.8rem 1.4rem;gap:.4rem}#panel.fix h1{font-size:1.7rem}.checks li{padding:.32rem .2rem}.checks .btn{padding:.45rem .9rem}}
+@media(max-height:760px){#panel.half:not(.help){gap:.8rem;padding-top:1.1rem;padding-bottom:1.1rem}#panel.half .rows button{padding-top:.4rem;padding-bottom:.4rem}#panel.half .rows:has(>:nth-child(6)) button{padding-top:.25rem;padding-bottom:.25rem}}
+@media(max-height:640px){.board li{font-size:1rem;line-height:1.22;padding:.18rem .5rem}.board ul{gap:.16rem}#panel:not(.wear):not(.fix):not(.help){padding:1rem 1.6rem;gap:.7rem}#panel.half:not(.help) h1{font-size:1.75rem}#panel.half .rows button{padding-top:.38rem;padding-bottom:.38rem}#panel.half .rows:has(>:nth-child(6)) button{padding-top:.12rem;padding-bottom:.12rem}#panel.shapes .thing svg{height:12.5vh}#panel.shapes .thing b{margin-top:.2rem}#panel.fix{padding:.8rem 1.4rem;gap:.4rem}#panel.fix h1{font-size:1.7rem}.checks li{padding:.32rem .2rem}.checks .btn{padding:.45rem .9rem}}
+
+/* 메뉴. 벽에 비추는 것(board.js)과 같은 차례, 같은 모양이다. 불 켜진 줄 하나가 지금 고른 것이다. */
+#back:has(#panel:not([hidden],.wear)) #stage{visibility:hidden}
+#panel.menu{gap:.9rem}#panel.menu .row{font:400 1.75rem/1.3 var(--h);word-spacing:-.28em;padding:.42rem .8rem;color:var(--text);align-items:center}#panel.menu .row small{font:1.15rem/1.3 var(--f);word-spacing:0;color:var(--soft)}
+#panel.menu .row:focus{background:var(--lamp);color:var(--lamp-ink);outline:none}#panel.menu .row:focus small{color:inherit}
+.dial small{display:grid;grid-template-columns:1.6rem minmax(8rem,auto) 1.6rem;align-items:center;text-align:center;font-size:1.35rem!important}.dial i{font-style:normal}.dial [data-step]{font-size:1.9rem;line-height:1}.dial .end{visibility:hidden}.dial small span{display:flex;justify-content:center;align-items:flex-end;gap:.4rem}
+.bar{width:.9rem;height:1.5rem;background:currentColor;opacity:.25}.bar.full{opacity:1}
+@media(max-height:760px){body:not(.work){--b:80%}body:not(.work) #panel.menu{top:3%;max-height:94%;gap:.5rem}body:not(.work) #panel.menu h1{font-size:1.75rem}body:not(.work) #panel.menu .row{font-size:1.5rem;padding:.24rem .7rem}}
+@media(max-height:640px){body:not(.work) #panel.menu{padding-top:.5rem;padding-bottom:.5rem;gap:.3rem}body:not(.work) #panel.menu .row{padding-top:.08rem;padding-bottom:.08rem}}
+.padnav .row:hover:not(:focus,.big,[aria-pressed=true]){background:none}
+
+/* 밝은 네모는 지금 고르는 것 하나뿐이다. 지금 있는 곳이나 켜 둔 것은 작은 점으로 알린다. */
+#menu button{position:relative}#menu [aria-current]::before{content:"";position:absolute;left:0;top:50%;width:.55rem;height:.55rem;translate:0 -50%;border-radius:50%;background:var(--lamp)}.work #menu [aria-current]::before{left:-.12rem;width:.45rem;height:.45rem}
+#menu{transition:left .4s,top .4s,width .4s,transform .4s,opacity .2s}.menuing #menu{opacity:.35}
+.row[aria-pressed=true]:not(:focus),.pick[aria-pressed=true]:not(:focus),.pic[aria-pressed=true]:not(:focus),.chip[aria-pressed=true]:not(:focus),.btn[aria-pressed=true]:not(.ink2,:focus){background:none;color:inherit;box-shadow:none}
+.btn[aria-pressed=true]:not(.ink2,:focus){box-shadow:inset 0 0 0 .12rem currentColor}
+.thing[aria-pressed=true]:not(:focus,:hover) b{background:none;color:inherit}
+.thing[aria-pressed=true] b::before,.pick[aria-pressed=true]::before,.pic[aria-pressed=true] b::before,.btn[aria-pressed=true]:not(.ink2)::before,#panel:not(.menu) .row[aria-pressed=true] span::before{content:"";display:inline-block;width:.55rem;height:.55rem;margin-right:.45rem;border-radius:50%;background:currentColor;vertical-align:middle}
+.padnav .btn.main:not(:focus),.padnav .row.big:not(:focus){background:var(--floor);color:var(--floor-soft);box-shadow:inset 0 0 0 .12rem var(--floor-soft)}.padnav .btn:hover:not(:focus){background:var(--floor)}.padnav .thing:hover:not(:focus) b{background:none;color:inherit}.padnav .tag:hover:not(:focus){background:var(--shade)}
+.padnav :is(.btn:not(.ink2,.plus),.row,.pick,.pic,.tag):focus{background:var(--lamp);color:var(--lamp-ink);outline:none;box-shadow:none}.padnav .row:focus small{color:inherit}
+.padnav .thing:focus{outline:none}.thing:focus-visible b,.padnav .thing:focus b{background:var(--lamp);color:var(--lamp-ink)}
+.padnav :is(input,select,.ink2,.plus):focus{outline:.2rem solid var(--lamp);outline-offset:0}.padnav #floor label:has(:focus),.padnav #panel label:has(:focus){color:var(--text)}

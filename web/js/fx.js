@@ -19,24 +19,24 @@ export function createFx({ aspect = 16 / 9, platforms = [], sound = null, rumble
     const l = platforms[e.support]
     if (l) dents = [...dents.slice(-3), { l, x: e.x, depth, t: 0 }]
   }
-  // 진동은 새것이 앞의 것을 덮으므로 한 일에 하나만 준다.
+  // [소리, 크기, 진동, 밀리초]. 진동은 뜻이 있는 일에만 준다: 줄이 걸릴 때, 내려찍을 때, 벽을 찰 때. 잡았을 때는 app.js가 준다.
   const ACTS = {
-    shot: (e, s) => ['shoot', 0.5, 0.12, 30],
+    shot: (e, s) => ['shoot', 0.5],
     rope: e => { paper(4, e.x, e.y, 0, 0.1); return ['tap', 0.7, 0.35, 30] },
     bend: () => ['tap', 0.3],
-    taut: e => ['taut', 0.5, 0.25, 50],
-    release: (e, s) => { paper(2, e.x, e.y - 0.06, -s.vx * 0.3, 0.1); return ['leap', 0.4 + 0.4 * e.power, 0.2, 40] },
-    burst: (e, s) => { dust(5, e.x, e.y - (s.onGround ? 0 : 0.05), -s.facing * 0.5); return ['leap', 0.6, 0.25, 40] },
-    kick: (e, s) => { dust(4, e.x, e.y - 0.02, -s.facing * 0.5); paper(2, e.x, e.y - 0.05, -s.facing * 0.3, 0); return ['leap', 0.5, 0.25, 40] },
-    leap: (e, s) => { dust(4, e.x, e.y, -s.facing * 0.4); return ['leap', 0.6, 0.15, 30] },
-    spring: e => { dust(3, e.x, e.y, 0.35); dust(3, e.x, e.y, -0.35); return ['leap', 0.8, 0.3, 50] },
-    charge: e => { dust(2, e.x, e.y, 0.2); dust(2, e.x, e.y, -0.2); return ['tap', 0.25, 0.15, 25] },
+    taut: e => ['taut', 0.5],
+    release: (e, s) => { paper(2, e.x, e.y - 0.06, -s.vx * 0.3, 0.1); return ['leap', 0.4 + 0.4 * e.power] },
+    burst: (e, s) => { dust(5, e.x, e.y - (s.onGround ? 0 : 0.05), -s.facing * 0.5); return ['leap', 0.6] },
+    kick: (e, s) => { dust(4, e.x, e.y - 0.02, -s.facing * 0.5); paper(2, e.x, e.y - 0.05, -s.facing * 0.3, 0); return ['leap', 0.5] },
+    leap: (e, s) => { dust(4, e.x, e.y, -s.facing * 0.4); return ['leap', 0.6] },
+    spring: e => { dust(3, e.x, e.y, 0.35); dust(3, e.x, e.y, -0.35); return ['leap', 0.8] },
+    charge: e => { dust(2, e.x, e.y, 0.2); dust(2, e.x, e.y, -0.2); return ['tap', 0.25] },
     wall: (e, s) => { paper(3, e.x, e.y - 0.05, s.facing * 0.3); return ['tap', 0.8, 0.3, 40] },
-    bounce: (e, s) => { paper(3, e.x, e.y - 0.06, s.vx * 0.3, 0); return ['tap', 0.3 + 0.5 * e.power, 0.1 + 0.25 * e.power, 40] },
-    tumble: (e, s) => { dust(4, e.x, e.y, s.facing * 0.2); return ['land', 0.5, 0.25, 50] },
+    bounce: (e, s) => { paper(3, e.x, e.y - 0.06, s.vx * 0.3, 0); return ['tap', 0.3 + 0.5 * e.power] },
+    tumble: (e, s) => { dust(4, e.x, e.y, s.facing * 0.2); return ['land', 0.5] },
     slam: e => { paper(10, e.x, e.y - 0.01, 0, -0.45, 0.5); dust(4, e.x, e.y, 0.6); dust(4, e.x, e.y, -0.6); press(e, 0.0105); return ['land', 1, 0.6, 90] },
-    land: e => { if (e.power > 0.3) dust(2, e.x, e.y, some(-0.2, 0.2)); press(e, 0.004); return e.power > 0.2 && ['land', 0.6 * e.power, e.power > 0.35 ? 0.15 + 0.25 * e.power : 0, 60] },
-    spark: () => ['tap', 0.4, 0.2, 40]
+    land: e => { if (e.power > 0.3) dust(2, e.x, e.y, some(-0.2, 0.2)); press(e, 0.004); return e.power > 0.2 && ['land', 0.6 * e.power] },
+    spark: () => ['tap', 0.4]
   }
   let hard = false
   return {
