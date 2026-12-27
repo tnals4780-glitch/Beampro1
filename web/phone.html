@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>빔control · 벽 맞추기</title>
+<style>
+*{box-sizing:border-box}
+body{background:#1b2c2c;color:#f3e9d6;margin:auto;width:min(100%,480px);padding:6vh 24px max(24px,env(safe-area-inset-bottom));min-height:100svh;display:flex;flex-direction:column;font:18px/1.65 system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+h1{font-size:28px;letter-spacing:-.03em;margin:0}
+svg{width:100%;max-height:37svh;margin:auto}
+p{min-height:3.3em;margin:18px 0}
+button{font:inherit;font-weight:bold;font-size:21px;min-height:64px;background:#f6ddb0;color:#33230d;border:none;border-radius:6px;width:100%}
+button:active{transform:translateY(2px)}
+button:focus-visible{outline:3px solid white;outline-offset:4px}
+#again{color:inherit;background:transparent;font-size:18px;text-decoration:underline}
+</style>
+<h1>벽 맞추기</h1>
+<svg viewBox="0 0 320 240" role="img" aria-label="앉은 자리에서 휴대폰에 벽의 네 귀퉁이를 모두 담은 모습">
+<path fill="#23423f" d="M0 0L46 26V146L0 193ZM320 0L274 26V146L320 193Z"/>
+<path fill="#77562a" d="M0 193L46 146H274L320 193Z"/>
+<path fill="#3a3433" stroke="#a99873" stroke-width="3" d="M46 26H274V146H46Z"/>
+<path fill="#e9dcc2" d="M66 41H254V131H66Z"/>
+<g fill="#33230d"><circle cx="77" cy="52" r="5"/><circle cx="243" cy="52" r="5"/><circle cx="77" cy="120" r="5"/><circle cx="243" cy="120" r="5"/></g>
+<g stroke="#122020" stroke-width="7" fill="#23423f"><rect x="76" y="132" width="168" height="95" rx="13"/></g>
+<rect x="100" y="149" width="96" height="60" fill="#e9dcc2"/>
+<g fill="#33230d"><circle cx="106" cy="155" r="2"/><circle cx="190" cy="155" r="2"/><circle cx="106" cy="203" r="2"/><circle cx="190" cy="203" r="2"/></g>
+<path fill="none" stroke="#f6ddb0" stroke-width="3" d="M104 143H94V153M192 143H202V153M94 205V215H104M192 215H202V205"/>
+<circle cx="223" cy="179" r="11" fill="#f3e9d6"/>
+<g fill="#f8b688"><path d="M139 112V70H168L181 83V112H173V120H165V112H154V120H146V112Z"/><path fill="#bf6948" d="M168 70V83H181Z"/></g>
+<g fill="#33230d"><circle cx="151" cy="93" r="3"/><circle cx="166" cy="93" r="3"/></g>
+</svg>
+<p role="status">노트북에 연결하고 있어요.</p>
+<input hidden type="file" accept="image/*" capture="environment">
+<button id="take" hidden>사진 찍기</button>
+<button id="yes" hidden>좋아요</button>
+<button id="again" hidden>다시 찍기</button>
+<script>
+const [take,yes,again]=document.querySelectorAll('button')
+const input=document.querySelector('input'),note=document.querySelector('p')
+let key=location.pathname.slice(1),timer,revision=0,misses=0
+const marker='camera:'+key
+let lost=false,localError=''
+try{lost=!!sessionStorage.getItem(marker)}catch{}
+function camera(open){
+  try{if(open)sessionStorage.setItem(marker,'1');else sessionStorage.removeItem(marker)}catch{}
+}
+function moved(){
+  revision++
+  camera(false)
+  show('moved','다른 창에서 이어 가고 있어요.')
+}
+const hint='보는 자리에 앉아서, 네 귀퉁이가 다 나오게 찍어 주세요.'
+function show(state,message){
+  note.textContent=message||hint
+  take.hidden=!['wait','retry'].includes(state)
+  take.textContent=state==='retry'?'다시 찍기':'사진 찍기'
+  yes.hidden=again.hidden=state!=='ok'
+}
+async function call(route,method,body){
+  const r=await fetch('/'+route,{method,headers:{'X-Beam':key,'X-Ticket':location.pathname.slice(1)},body,signal:AbortSignal.timeout(body?60000:7000)})
+  if(r.status===404)throw Error()
+  return r.json()
+}
+async function poll(id){
+  if(id!==revision)return
+  try{
+    const s=await call('status','GET')
+    if(id!==revision)return
+    if(s.state==='moved')return moved()
+    misses=0
+    if(lost){
+      lost=false
+      camera(false)
+      if(['wait','retry'].includes(s.state))localError='사진이 도착하지 않았어요. 한 번 더 찍어 주세요.'
+    }
+    if(!['wait','retry'].includes(s.state))localError=''
+    if(localError)show('retry',localError)
+    else show(s.state,s.message)
+  }catch{
+    if(id!==revision)return
+    if(++misses>3)show('offline','같은 Wi-Fi인지 확인해 주세요. 연결이 끝났다면 노트북에서 새 QR을 열어 주세요.')
+  }
+  timer=setTimeout(()=>poll(id),1000)
+}
+async function send(route,body){
+  clearTimeout(timer)
+  const id=++revision
+  show('busy',body?'사진을 보내고 있어요.':'잠시만 기다려 주세요.')
+  try{
+    const s=await call(route,'POST',body)
+    if(s.state==='moved')return moved()
+    if(route==='open')key=s.key
+    if(route==='ok')return show('done','됐어요. 이 창을 닫아 주세요.')
+    if(body){
+      camera(false)
+      localError=s.state?'':s.message
+    }
+    poll(id)
+  }catch{
+    if(route==='open')return show('offline','같은 Wi-Fi에 연결하고 새 QR을 찍어 주세요.')
+    if(body)lost=true
+    show('offline','노트북과 같은 Wi-Fi에 연결해 주세요.')
+    timer=setTimeout(()=>poll(id),2000)
+  }
+}
+take.onclick=()=>{camera(true);input.click()}
+input.oncancel=()=>camera(false)
+yes.onclick=()=>send('ok')
+again.onclick=()=>send('retry')
+input.onchange=()=>{
+  const file=input.files[0]
+  input.value=''
+  if(!file)return
+  if(file.size>25*1024*1024){
+    camera(false)
+    localError='25MB보다 작게 찍어 주세요. 카메라에서 12M을 골라 보세요.'
+    return show('retry',localError)
+  }
+  send('photo',file)
+}
+send('open')
+</script>
+</html>

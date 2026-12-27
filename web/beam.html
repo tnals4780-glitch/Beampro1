@@ -1,0 +1,56 @@
+﻿<!doctype html>
+<html lang="ko"><meta charset="utf-8"><title>빔control 비추기</title><link rel="icon" href="data:,"><link rel="stylesheet" href="fonts/orbit/font.css">
+<style>body{margin:0;background:black;overflow:hidden}canvas{display:block;width:100vw;height:100vh}canvas[hidden]{display:none}button{position:absolute;left:50%;bottom:8vh;translate:-50%;font:1.6rem Orbit,sans-serif;word-spacing:-.28em;color:#33230d;background:#f6ddb0;border:0;border-radius:4px;padding:1rem 1.6rem;cursor:pointer}button:focus-visible{outline:3px solid #fff;outline-offset:3px}@media(display-mode:fullscreen){button{display:none}}:fullscreen button,.on:not(.near) button{display:none}.on:not(.near){cursor:none}</style>
+<button>이 창을 벽에 가득 채우기</button><canvas></canvas><canvas hidden></canvas>
+<script type="module">
+import {renderer} from './js/warp.js'
+import {display} from './js/measure.js'
+const [screen,pattern]=document.querySelectorAll('canvas')
+const gpu=renderer(screen)
+let source, measuring=false, dirty=false
+const full=()=>document.documentElement.requestFullscreen()
+document.querySelector('button').onclick=full
+screen.ondblclick=full
+// 조종 창에서 누른 것을 넘겨받아 벽에 가득 채운다.
+addEventListener('message',e=>{if(e.origin===location.origin&&e.data==='full') full().catch(()=>{})})
+// 비추는 동안 단추는 마우스를 움직일 때만 보인다.
+let idle
+addEventListener('pointermove',()=>{document.body.classList.add('near');clearTimeout(idle);idle=setTimeout(()=>document.body.classList.remove('near'),2500)})
+function size(c){
+  c.width=Math.round(innerWidth*devicePixelRatio)
+  c.height=Math.round(innerHeight*devicePixelRatio)
+}
+size(screen)
+addEventListener('resize',()=>{size(screen);dirty=true})
+window.beam={
+  begin(){
+    measuring=true
+    document.querySelector('button').hidden=true
+    screen.hidden=true;pattern.hidden=false
+    size(pattern)
+    display(pattern.getContext('2d'),{level:255})
+    return {w:pattern.width,h:pattern.height}
+  },
+  show(p){
+    if(pattern.width!==Math.round(innerWidth*devicePixelRatio)||pattern.height!==Math.round(innerHeight*devicePixelRatio))
+      throw Error('창 크기가 바뀌었습니다. 다시 재세요.')
+    display(pattern.getContext('2d'),p)
+  },
+  send(map,input){
+    measuring=false;screen.hidden=false;pattern.hidden=true
+    document.querySelector('button').hidden=false
+    gpu.setMap(map);source=input;dirty=true
+    document.body.classList.toggle('on',!!input)
+  }
+}
+function draw(){
+  requestAnimationFrame(draw)
+  if(measuring||!source||source.readyState<2) return
+  if(dirty||source.tagName==='VIDEO'||source.live){
+    gpu.draw(source)
+    dirty=false
+  }
+}
+draw()
+window.opener?.beamReady?.()
+</script></html>
