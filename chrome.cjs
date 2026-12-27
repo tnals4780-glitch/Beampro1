@@ -5,8 +5,9 @@ const chrome=[process.env.ProgramFiles,process.env['ProgramFiles(x86)'],process.
  .map(p=>path.join(p,'Google','Chrome','Application','chrome.exe')).find(p=>fs.existsSync(p))
 // 전용 크롬을 평범하게 켠다. 조종 연결은 없다. 유튜브의 단추는 extension 폴더의 확장이 대신 누른다.
 module.exports=function browser(){
- let child,origin,transfer
- const run=url=>spawn(chrome,['--force-dark-mode','--user-data-dir='+profile,'--no-first-run','--no-default-browser-check','--disable-sync','--disable-background-mode','--disable-backgrounding-occluded-windows','--disable-features=CalculateNativeWinOcclusion','--autoplay-policy=no-user-gesture-required','--auto-select-tab-capture-source-by-title=beamcontrol-youtube',url],{stdio:'ignore'})
+ let child,origin,transfer,game
+ const tag='Wall'+randomUUID().slice(0,8)
+ const run=url=>spawn(chrome,['--force-dark-mode','--user-data-dir='+profile,'--no-first-run','--no-default-browser-check','--disable-sync','--disable-background-mode','--disable-backgrounding-occluded-windows','--disable-features=CalculateNativeWinOcclusion','--autoplay-policy=no-user-gesture-required','--auto-select-tab-capture-source-by-title=beamcontrol-youtube','--auto-select-window-capture-source-by-title='+tag+'-Capture',url],{stdio:'ignore'})
  // 창 닫기를 부탁하는 것이라(/F 없음) 크롬이 스스로 깨끗이 끝난다. 한 번에 창 하나씩 닫힌다. 다 닫히면 서버도 끝난다.
  const shut=()=>spawn('taskkill',['/PID',String(child.pid)],{stdio:'ignore',windowsHide:true})
  const close=()=>{shut();setInterval(shut,400)}
@@ -34,6 +35,7 @@ module.exports=function browser(){
   if(!child)return done({ok:false})
   if(req.method!=='POST'||req.headers.host!==new URL(origin).host||req.headers.origin!==origin||req.headers['content-type']!=='application/json')return done({ok:false},403)
   try{
+   if(action.startsWith('browser/game/')){game??=require('./games.cjs')(child.pid,tag);return done(await game(action.slice(13),req))}
    if(action.startsWith('move/'))return await move(action,req,done)
    if(action==='browser/front'){run(origin+'/index.html');return done({ok:true})} // 켜져 있는 크롬에 새 탭이 생기고, 확장이 있던 화면으로 바꾼다
    if(action==='browser/setup')return done({ok:true,folder:path.join(__dirname,'extension')})

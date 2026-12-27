@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="ko"><meta charset="utf-8"><title>빔control 비추기</title><link rel="icon" href="data:,"><link rel="stylesheet" href="fonts/orbit/font.css">
 <style>body{margin:0;background:black;overflow:hidden}canvas{display:block;width:100vw;height:100vh}canvas[hidden]{display:none}button{position:absolute;left:50%;bottom:8vh;translate:-50%;font:1.6rem Orbit,sans-serif;word-spacing:-.28em;color:#33230d;background:#f6ddb0;border:0;border-radius:4px;padding:1rem 1.6rem;cursor:pointer}button:focus-visible{outline:3px solid #fff;outline-offset:3px}@media(display-mode:fullscreen){button{display:none}}:fullscreen button,.on:not(.near) button{display:none}.on:not(.near){cursor:none}</style>
 <button>이 창을 벽에 가득 채우기</button><canvas></canvas><canvas hidden></canvas>
@@ -46,9 +46,9 @@ window.beam={
 function draw(){
   requestAnimationFrame(draw)
   if(measuring||!source||source.readyState<2) return
-  if(dirty||source.tagName==='VIDEO'||source.live){
+  if(dirty||source.tagName==='VIDEO'||source.live||source.fresh){
     gpu.draw(source)
-    dirty=false
+    dirty=source.fresh=false
   }
 }
 draw()

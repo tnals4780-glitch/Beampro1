@@ -1,6 +1,6 @@
 // 우리 화면(127.0.0.1)이 부탁한 정해진 일만 한다. 다른 페이지와 다른 확장의 말은 manifest의 externally_connectable에서 막힌다.
 // 크롬은 이 파일을 기억해 두고 쓴다. 고치면 이 수와 web/js/hands.js의 수를 함께 올린다. 다르면 앱이 새로 읽게 한다.
-const VERSION=1
+const VERSION=3
 const PAGE=chrome.runtime.getManifest().externally_connectable.matches[0],APP=PAGE.slice(0,-2)
 const wait=ms=>new Promise(r=>setTimeout(r,ms))
 const home='https://www.youtube.com/',SIGNED=home+'?beam=login'
@@ -13,6 +13,7 @@ const front=async id=>{
  const w=await chrome.windows.get(id)
  await chrome.windows.update(id,w.state==='minimized'?{state:'normal',focused:true}:{focused:true})
 }
+const picks=new Map()
 const does={
  async ping(){return {version:VERSION}},
  async reload(){setTimeout(()=>chrome.runtime.reload(),50);return {ok:true}},
@@ -21,6 +22,22 @@ const does={
   const tab=w.tabs[0].id
   for(let i=0;i<50&&(await chrome.tabs.get(tab)).title!=='beamcontrol-youtube';i++)await wait(60)
   return {tab}
+ },
+ async gameBack(m,sender){
+  const id=picks.get(sender.tab.id)
+  if(id!==undefined){chrome.desktopCapture.cancelChooseDesktopMedia(id);picks.delete(sender.tab.id)}
+  await front(sender.tab.windowId)
+  return true
+ },
+ async game(m,sender){
+  const tab=sender.tab
+  return new Promise(resolve=>{
+   const id=chrome.desktopCapture.chooseDesktopMedia(['window'],tab,stream=>{
+    picks.delete(tab.id)
+    resolve({stream})
+   })
+   picks.set(tab.id,id)
+  })
  },
  async pick(m,sender){
   await front(sender.tab.windowId)

@@ -3,7 +3,7 @@ import {display,measure} from './measure.js'
 import {renderer} from './warp.js'
 import {grid} from './manual.js'
 import {openBeam,media} from './output.js'
-import {ready as handsReady} from './hands.js'
+import {hands,ready as handsReady} from './hands.js'
 import {KINDS,createDecor,draw,createMood,oval,enough,sceneOf,facesOf,rims,starter,within} from './decor.js'
 import {SKINS,drawGrid} from './skins.js'
 import {SCENES,MOODS} from './scenes.js'
@@ -205,6 +205,12 @@ function tick(now){
   if(now-last<15) return
   last=now
   remoteTick(now/1000)
+  // The projector has its own animation loop. Avoid redrawing identical preview frames.
+  if(gameSession&&input&&target?.source===input&&!who){
+    if(!gameSession.dirty||place==='real'&&now-gameSession.previewAt<200)return
+    gameSession.dirty=false
+    gameSession.previewAt=now
+  }
   paint(now/1000)
   if(place==='virtual'&&showRoom){
     if(busy) return
@@ -526,7 +532,7 @@ const player=media(video,t=>{
 },value=>{
   input=value;dim=false
   if(!value){palGone();palTried=null}
-  if(!value&&tube){const t=tube;tube=null;tubeAt={view:'offline'};t.stop()}
+  if(!value&&tube){const t=tube;tube=null;tubeAt={view:'offline'};closingTube=t.stop()}
   if(!value&&at==='video') who=null
   if(!value) document.body.classList.remove('quiet')
   aim();render()
@@ -577,7 +583,7 @@ async function share(){
 }
 /* 유튜브를 조이스틱으로 보기. 전용 크롬의 유튜브 창을 tube.js가 조종하고, 여기서는 그 화면을 벽에 펴고 단추를 넘긴다.
    전용 크롬이 아니면 start()가 false라서 아래의 옛 방식(창 공유)으로 간다. */
-let tube=null,tubeAt={view:'offline'},tubeTry=null
+let closingTube=null,tube=null,tubeAt={view:'offline'},tubeTry=null
 const tubeTold=()=>said||tubeAt.message||tubeAt.title||'유튜브를 보고 있어요'
 const openTV=()=>tubeTry??=(async()=>{
   const make=(await import('./tube.js').catch(()=>null))?.createTube;if(!make) return false
@@ -721,6 +727,10 @@ function leave(){
   game.pause(true);game.room=roomKey()
 }
 function go(next){
+  if(next!=='video'){
+    if(gameSession)leaveGame(gameSession)
+    gamesOpen=false
+  }
   const from=at;who=null;pausedFilm=false;if(next!==at) said='' // 앞 화면에서 한 말은 두고 간다
   if(at==='video'&&next!=='video') video.pause() // 공유는 이어 두되, 안 보이는 영상은 그리지 않는다
   if(next!=='video') document.body.classList.remove('quiet')
@@ -824,11 +834,12 @@ function screenHandles(){
 }
 function panel(cls,...nodes){el('panel').onscroll=null;nodes=nodes.filter(Boolean);const p=el('panel');p.hidden=!nodes.length;p.className=cls;put(p,...nodes)}
 
-const watch=()=>[
+const watch=()=>gamesOpen?gameRows():[
   row('youtube','유튜브 보기','PC에 영상이 없어도 돼요',youtubeStart),
   recent&&row('resume',recent.name+' 이어 보기',clock(recent.time)+'부터',resume),
   row('share','다른 창 보기','열어 둔 프로그램',()=>{youtube=false;return share()}),
-  row('file','내 영상 파일 열기','사진도 돼요',openFile)
+  row('file','내 영상 파일 열기','사진도 돼요',openFile),
+  row('games','게임 하기','Steam · Epic',gameList)
 ]
 // 처음 화면은 이어지기 전이나 뒤나 같은 차례다. 새 화면은 SCREENS에 더하면 여기와 벽에 함께 나온다.
 const HOME={video:()=>'유튜브, 내 영상',decor:()=>'물건에 그림을 입혀요',play:()=>game?.paused?`하던 ${nameOf(mode.id)[0]} 이어 하기`:'캐릭터가 방을 돌아다녀요',measure:()=>place!=='real'?'':!wall?'아직 안 맞췄어요':odd()?'다시 맞추세요':'',fix:()=>''}
@@ -870,8 +881,9 @@ const screens={
       panel('guide',html('<h1>유튜브를 벽에 이어요</h1>'),html(`<ol><li${opened?'':' class="now"'}>‘유튜브 열기’를 누르면 옆에 유튜브 창이 떠요.</li><li${opened?' class="now"':''}>여기서 ‘유튜브 고르기’를 누르고 YouTube, ‘공유’를 차례로 눌러요.</li><li>유튜브 창에서 영상을 고르고 <b>F</b>를 누르면 영상만 벽에 나와요.</li></ol>`),html(`<svg viewBox="0 0 420 230" role="img" aria-label="탭 목록에서 유튜브를 누르고 공유를 누르는 그림"><rect width="420" height="230" rx="8" fill="#122020"/><g fill="#4b5a52"><rect x="20" y="24" width="70" height="11" rx="5"/><rect x="118" y="24" width="50" height="11" rx="5"/><rect x="196" y="24" width="86" height="11" rx="5"/><rect x="50" y="64" width="112" height="9" rx="4"/><rect x="50" y="132" width="128" height="9" rx="4"/><rect x="50" y="160" width="86" height="9" rx="4"/><rect x="20" y="60" width="17" height="17" rx="3"/><rect x="20" y="128" width="17" height="17" rx="3"/><rect x="20" y="156" width="17" height="17" rx="3"/><rect x="232" y="56" width="168" height="112" rx="4"/></g><rect x="20" y="41" width="70" height="3" fill="#f6ddb0"/><rect x="12" y="86" width="204" height="34" rx="4" fill="#f6ddb0"/><rect x="20" y="95" width="17" height="16" rx="3" fill="#c4664f"/><path d="M26 99l7 4-7 4Z" fill="#f6ddb0"/><text x="48" y="109" font-size="16" fill="#33230d">YouTube</text><rect x="308" y="186" width="92" height="30" rx="4" fill="#f6ddb0"/><text x="354" y="207" font-size="16" text-anchor="middle" fill="#33230d">공유</text></svg>`))
       return put(f,opened?button('take','유튜브 고르기',share,'main'):button('open','유튜브 열기',openTube,'main'),opened&&button('open','다시 열기',openTube),setup&&button('setup','조이스틱으로 보기 준비',()=>location.assign('setup.html')),button('back','다른 것 보기',()=>{youtube=false;render()}),null)
     }
+    if(gameSession){panel('');return put(f,todo('SHARE + OPTIONS 1.5초로 돌아가기'),button('returnGame','돌아가기',()=>leaveGame(gameSession)))}
     if(!input){
-      panel('menu',html('<h1>뭘 볼까요?</h1>'),rows(...watch()))
+      panel('menu',html(gamesOpen?'<h1>게임 하기</h1>':'<h1>뭘 볼까요?</h1>'),rows(...watch()))
       return put(f,place==='real'&&!connected()&&button('wall','벽에 화면 띄우기',openWall))
     }
     panel('')
@@ -1875,6 +1887,7 @@ function padFilm(p){
   if(film&&(p.left||p.right)) video.currentTime+=p.right?10:-10
 }
 function padBack(){
+  if(at==='video'&&gamesOpen&&!gameSession&&!who){gamesOpen=false;render();lead('games');return}
   if(who==='lost') padGone=false
   if(who) return visit(parent())()
   const id=at==='decor'?tray&&'close':at==='video'?youtube&&!input&&'back':at==='fix'?focusing&&'focus-done':at==='measure'&&shooting&&'stop',b=id&&el('floor').querySelector(`[data-id="${id}"]`)
@@ -1889,15 +1902,18 @@ setInterval(()=>{shareTick();if(tube&&at==='video'&&!who&&!pal?.on) remoteTick()
 // 영상에서의 SHARE와 P. 짧은 것은 뗄 때, 긴 것은 0.6초가 되는 순간 정한다. 다른 화면에서 누르고 온 것은 세지 않는다.
 let shareAt=0,shareWas=false,shareKey=false
 function shareTick(){
+  if(gameSession)return
   const down=shareKey||padButtons().includes('share'),now=performance.now(),live=at==='video'&&input&&!who
   if(!live) shareAt=0
   else if(down&&!shareWas) shareAt=now
   else if(shareAt&&(!down||now-shareAt>=600)){const long=now-shareAt>=600;shareAt=0;safely(()=>long?palShow(!pal):palToggle())()}
   shareWas=down
   // 지난번에 함께 보던 사람에게는 영상이 나오면 알아서 앉아 있는다
-  if(live&&!pal&&palTried!==input&&localStorage.getItem('stay')==='1'&&(!tube||tubeAt.view==='watch')){palTried=input;safely(()=>palCall(pal=>pal.sit()))()}
+  if(!gameSession&&live&&!pal&&palTried!==input&&localStorage.getItem('stay')==='1'&&(!tube||tubeAt.view==='watch')){palTried=input;safely(()=>palCall(pal=>pal.sit()))()}
 }
 function remoteTick(){
+  if(gameSession)return
+  if(performance.now()<cooldown){remote.pressed();return}
   // 고르는 화면에서는 방향을 누르고 있으면 이어서 움직인다
   const p=remote.pressed(byMenu()?200:tube&&at==='video'?tubeAt.view==='search'?120:200:0);if(document.hidden) return
   if(Object.values(p).some(Boolean)){const slept=asleep();wake();if(slept){fresh=false;document.body.classList.add('padnav');return}}
@@ -1984,7 +2000,141 @@ for(const e of ['pointermove','pointerdown']) addEventListener(e,wake)
 video.addEventListener('play',wake)
 addEventListener('resize',planes)
 addEventListener('popstate',()=>go(SCREENS.some(s=>s[0]===location.hash.slice(1))?location.hash.slice(1):'home'))
-addEventListener('pagehide',()=>{player.stop();win?.close()})
+addEventListener('pagehide',()=>{if(gameSession)leaveGame(gameSession);player.stop();win?.close()})
+
+let gameSession=null,gamesOpen=false,again='',cooldown=0
+const gameAPI=(op,data={})=>fetch('/api/browser/game/'+op,{method:'POST',headers:{'Content-Type':'application/json'},keepalive:op==='back',body:JSON.stringify(data)}).then(r=>r.json())
+let library={},gamePage=0
+async function gameList(){
+ library=await gameAPI('list')
+ if(!library.items?.length)return say(library.message||'설치된 게임이 없어요.')
+ gamesOpen=true;gamePage=0;render();say(library.message||'');lead()
+}
+function gameRows(){
+ const size=3,count=Math.ceil(library.items.length/size)
+ const turn=d=>()=>{gamePage=(gamePage+d+count)%count;render();lead(d<0?'prevGames':'nextGames')}
+ const rows=library.items.slice(gamePage*size,(gamePage+1)*size).map(({id,name,store})=>
+  row('game'+id,name,store+(again===id?' · 이어 하기':''),()=>startInstalledGame(id)))
+ if(count>1)rows.push(row('prevGames','이전 쪽',gamePage+1+' / '+count,turn(-1)),row('nextGames','다음 쪽','',turn(1)))
+ rows.push(row('gameBack','뒤로','',()=>{gamesOpen=false;render();lead()}))
+ return rows
+}
+function leaveGame(r,msg=''){
+ if(!r||gameSession!==r)return
+ r.track?.stop()
+ hands('gameBack')
+ gameAPI('back',{id:r.id}).catch(()=>{}).finally(()=>{
+  if(gameSession)return
+  document.title='빔control'
+  if(win&&!win.closed)win.document.title='빔control 비추기'
+ })
+ cooldown=performance.now()+700
+ gamesOpen=true
+ gameSession=null
+ clearInterval(r.timer)
+ clearInterval(r.guard)
+ input=null
+ aim();say(msg);render()
+}
+function holdReturn(r,down,t){
+ if(!down)r.down=0
+ else if(!r.down)r.down=t
+ else if(t-r.down>=1500)leaveGame(r)
+}
+async function startInstalledGame(key){
+ if(gameSession||!await need('youtube')||gameSession)return
+ if(!await handsReady)return location.assign('setup.html')
+ await closingTube
+ const r=gameSession={id:key,frames:0}
+ document.title=library.tag+'-Menu'
+ if(win&&!win.closed)win.document.title=library.tag+'-Wall'
+ render();say(again===key?'게임으로 돌아가는 중이에요.':'노트북에 뜬 창에서 시작을 눌러 주세요.')
+ r.timer=setInterval(()=>{
+  const b=padButtons()
+  holdReturn(r,b.includes('share')&&b.includes('options'),performance.now())
+ },40)
+ try{
+  if(!(await gameAPI('start',{id:key,resume:again===key})).ok)throw Error()
+  while(gameSession===r){
+   const {phase,rect,hwnd,error}=await gameAPI('next',{id:key})
+   if(error)throw Error(error)
+   if(!phase||gameSession!==r)throw Error()
+   if(phase==='resize'){r.resize?.(rect);continue}
+   if(phase==='manual')say('공유 창에서 게임 창을 직접 선택해 주세요.')
+   const ask=setTimeout(()=>{if(gameSession===r)say('공유 창이 보이면 게임 창을 골라 주세요.')},2500)
+   const token=(await hands('game'))?.stream
+   clearTimeout(ask)
+   if(!token||gameSession!==r)throw Error()
+   const s=await navigator.mediaDevices.getUserMedia({audio:false,video:{mandatory:{chromeMediaSource:'desktop',chromeMediaSourceId:token,maxWidth:1920,maxHeight:1080,maxFrameRate:60}}})
+   if(s.getVideoTracks()[0].label.split(':').slice(0,2).join(':')!=='window:'+hwnd){s.getTracks().forEach(t=>t.stop());throw Error()}
+   if(!await receiveGame(rect,s,r))throw Error()
+   await gameAPI('focus',{id:key})
+   again=key
+  }
+ }catch(e){
+  if(gameSession!==r)return
+  again=''
+  leaveGame(r,r.closed?'게임 창이 닫혔어요.':'게임 창을 찾지 못했어요. 노트북에서 실행 상태와 창 모드를 확인하세요.')
+ }
+}
+async function receiveGame([x,y,w,h,W,H],s,r){
+ const track=s.getVideoTracks()[0]
+ if(gameSession!==r||track.getSettings().displaySurface&&track.getSettings().displaySurface!=='window'){track.stop();return false}
+ clearInterval(r.guard)
+ r.track?.stop()
+ r.track=track;r.frames=0;r.black=0;r.closed=r.warning=r.cleared=false
+ track.onended=()=>{
+  if(r.track!==track||r!==gameSession)return
+  clearInterval(r.guard);r.closed=true;r.resize=null
+  input=null;aim();say('게임 창을 기다려요.');render()
+ }
+ const v=document.createElement('video');v.muted=true;v.srcObject=s;await v.play()
+ if(gameSession!==r)return false
+ const c=document.createElement('canvas'),ctx=c.getContext('2d',{alpha:false})
+ c.width=w;c.height=h
+ r.resize=rect=>{[x,y,w,h,W,H]=rect;c.width=w;c.height=h;copyFrame();aim()}
+ const until=performance.now()+5000
+ function copyFrame(){
+  r.dirty=c.fresh=true
+  const a=v.videoWidth/W,b=v.videoHeight/H
+  ctx.drawImage(v,x*a,y*b,w*a,h*b,0,0,w,h)
+  if(performance.now()<until){
+   ctx.fillStyle='#101620e6';ctx.fillRect(0,h*.8,w,h*.2)
+   ctx.fillStyle='white';ctx.font=w/27+'px sans-serif';ctx.textAlign='center'
+   ctx.fillText('돌아가기   SHARE + OPTIONS   1.5초',w/2,h*.92,w*.94)
+  }
+ }
+ function draw(){
+  if(gameSession!==r||r.track!==track)return
+  if(!r.warning)copyFrame()
+  r.frames++
+  v.requestVideoFrameCallback(draw)
+ }
+ draw();input=c;aim();say('노트북에 시작 버튼이 보이면 눌러 주세요.');render()
+ r.guard=setInterval(()=>{
+  if(!r.warning&&performance.now()>=until&&!r.cleared){r.cleared=true;copyFrame()}
+  const sample=r.sample??=Object.assign(document.createElement('canvas'),{width:12,height:8}).getContext('2d',{willReadFrequently:true})
+  const a=v.videoWidth/W,b=v.videoHeight/H
+  sample.drawImage(v,(x+w*.03)*a,(y+h*.03)*b,w*.94*a,h*.94*b,0,0,12,8)
+  const pixels=sample.getImageData(0,0,12,8).data
+  let bright=0
+  for(let i=0;i<pixels.length;i+=4)if(Math.max(pixels[i],pixels[i+1],pixels[i+2])>18)bright++
+  const black=bright<=3
+  if(!black){
+   if(r.warning){r.warning=false;copyFrame();say('')}
+   r.black=0;return
+  }
+  r.black||=performance.now()
+  if(r.warning||performance.now()-r.black<3000)return
+  r.dirty=c.fresh=r.warning=true
+  const lines=['검은 화면이 계속되나요?', 'Alt + Enter로 창 모드로 바꿔 주세요.', '안 되면 실행기에서 Fullscreen을 끄고 다시 켜세요.']
+  say(lines.join(' '))
+  ctx.fillStyle='#16202c';ctx.fillRect(0,0,w,h)
+  ctx.fillStyle='white';ctx.font=(w/32)+'px sans-serif';ctx.textAlign='center'
+  lines.forEach((line,i)=>ctx.fillText(line,w/2,h*(.37+.14*i),w*.92))
+ },200)
+ return true
+}
 
 recent=await load('recent')
 if(!recent?.handle?.getFile||typeof recent.name!=='string') recent=null

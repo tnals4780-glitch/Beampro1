@@ -1,6 +1,6 @@
 // 유튜브 화면에서 손이 되어 주는 크롬 확장(extension 폴더)에 부탁한다. 확장이 없거나 꺼져 있으면 null.
 const ID='mmbheokmdfghjmojaeeelbgojbnfhfed'
-const VERSION=1 // extension/hands.js와 같은 수
+const VERSION=3 // extension/hands.js와 같은 수
 export const hands=(what,data)=>new Promise(ok=>{
  if(!globalThis.chrome?.runtime?.sendMessage)return ok(null)
  chrome.runtime.sendMessage(ID,{...data,do:what},r=>{void chrome.runtime.lastError;ok(r??null)})
