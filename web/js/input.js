@@ -1,4 +1,4 @@
-// 자판·게임패드 입력. 놀이 안에서는 read(), 메뉴에서는 pad()/onPad()/pressed()를 쓴다.
+// 자판·게임패드 입력. 놀이 안에서는 read(), 메뉴에서는 pad()/onPad()/pressed()/used()를 쓴다.
 //
 // 창 두 개(조종 창과 비추기 창)에서 각각 createInput을 만들어도 한 번 누름이 두 번으로 세어지지 않게:
 // - read()는 "지금 눌려 있는가"라는 상태만 읽으므로 두 창에서 각각 불러도 된다.
@@ -7,8 +7,9 @@
 //   (두 창에서 각각 pressed()를 부르면 창마다 자기 기준으로 처음 누름을 세므로 두 번이 된다.)
 // 단추를 한 번 누르면 한 번만 일어나는 동작(줄·인사)도 read()에서만 센다. 비추기 창은 read()를 부르지 않는다.
 //
-// 단추 표(work/spec/약속.md): 왼쪽 스틱·십자키/←→ = 걷기, X·Space·↑ = 뛰기, 네모·Shift = 달리기(누르고 있기),
-// 동그라미·S = 웅크리기(줄이 있으면 놓기), 세모·F = 인사, R2·E = 줄, 왼쪽 스틱 위·W = 줄 줄이기(오르기),
+// 단추 표: 왼쪽 스틱·십자키/←→ = 걷기, X·Space = 뛰기, 네모·Shift = 앞으로 힘주기(누르고 있으면 달리기),
+// 동그라미·S = 아래로(웅크려 모으기, 내려찍기, 줄 놓기), 세모·F = 인사, R2·E = 줄,
+// 왼쪽 스틱 위·십자키 위·↑·W = 뛰기(hop, 넘는 순간 한 번), 줄에서는 오르기(up). 어느 쪽인지는 game.js가 정한다.
 // 오른쪽 스틱 = 줄 방향(멈춤), L2·Q = 겨누기(누르고 있기. Q를 누른 채 ←→는 걷지 않고 겨눌 쪽을 고른다), L1·C = 구르기, R1·R = 빛 던지기, L3·Shift 두 번 = 달리기 고정,
 // R3·Z = 크기, Options·Esc = 잠깐 멈춤, ↓·왼쪽 스틱 아래 = 내려가기.
 //
@@ -21,11 +22,11 @@
 //   표에 있는 소니 제품(054c: 05c4·09cc·0ba0·0ce6·0df2·0e5f)일 때만 이 배치로 읽는다.
 const LEFT = ['ArrowLeft', 'KeyA']
 const RIGHT = ['ArrowRight', 'KeyD']
-const JUMP = ['Space', 'ArrowUp']
+const JUMP = ['Space']
 const DOWN = ['ArrowDown']
 const CROUCH = ['KeyS']
 const DASH = ['ShiftLeft', 'ShiftRight']
-const UP = ['KeyW']
+const UP = ['KeyW', 'ArrowUp']
 const GREET = ['KeyF']
 const ROPE = ['KeyE']
 const PAUSE = ['Escape']
@@ -39,12 +40,15 @@ const HANDLED = new Set([...LEFT, ...RIGHT, ...JUMP, ...DOWN, ...CROUCH, ...DASH
 const THRESHOLD = 0.35 // 이 이상 움직였거나 단추가 눌리면 "가운데가 아니다"
 const START = 0.5 // 스틱 걷기 시작 문턱
 const STOP = 0.25 // 스틱 걷기 멈춤 문턱 (시작보다 낮아서 가운데 근처 떨림에는 혼자 걷지 않는다)
+const HOP = 0.7 // 스틱을 위로 이만큼 밀면 뛴다. 옆보다 HOP_LEAD만큼은 커야 하고
+const HOP_LEAD = 0.1
+const HOP_REARM = 0.4 // 이 아래로 돌아와야 다시 뛴다
 const AIM = 0.35 // 오른쪽 스틱을 이만큼 넘게 기울여야 겨눈다
 const TRIGGER = 0.5 // 원시 배치에서 L2, R2를 누른 것으로 치는 축 문턱
 const SONY = /054c/i
 const PS_PRODUCT = /(05c4|09cc|0ba0|0ce6|0df2|0e5f)/i
 const NO_PRESS = { confirm: false, back: false, options: false, up: false, down: false, left: false, right: false, share: false, touch: false }
-const TAPS = ['rope', 'greet', 'roll', 'throw', 'size', 'runLock'] // 누른 순간 한 번만 참
+const TAPS = ['rope', 'greet', 'roll', 'throw', 'size', 'runLock', 'hop'] // 누른 순간 한 번만 참
 
 function isPlayStation(p) {
   const id = String(p?.id || '')
@@ -106,6 +110,7 @@ export function createInput(win = globalThis) {
   let prev = { ...NO_PRESS }
   const latch = new Map() // 패드마다 스틱 걷기 방향: -1 왼쪽, 1 오른쪽, 0 없음
   const latchY = new Map() // 패드마다 스틱 위아래: -1 위, 1 아래, 0 없음
+  const pushed = new Map() // 패드마다 스틱을 위로 민 채인지. 뛰지 못했어도 가운데로 돌아와야 다시 센다
   const edges = new Map() // 패드마다 지난번에 눌려 있던 한 번 누름 단추
   const watchers = new Set()
   let shiftAt = -Infinity
@@ -134,6 +139,7 @@ export function createInput(win = globalThis) {
     padArmed = false
     latch.clear()
     latchY.clear()
+    pushed.clear()
   }
   function onPadEvent() { poll() }
 
@@ -177,11 +183,12 @@ export function createInput(win = globalThis) {
       lastSig = sig
       latch.clear()
       latchY.clear()
+      pushed.clear()
       edges.clear()
       if (!first) padArmed = false // 가운데로 돌아온 뒤에야 움직임·뛰기를 받는다
       prev = pads.length ? pressedState(pads) : { ...NO_PRESS }
     }
-    if (!pads.some(p => { const c = controlsOf(p); return c.cross || c.dpad.up })) jumpConsumed = false
+    if (!pads.some(p => { const c = controlsOf(p); return c.cross })) jumpConsumed = false
     const nextConnected = pads.length > 0
     const nextName = pads.some(isPlayStation) ? '플레이스테이션 조이스틱' : '게임패드'
     if (nextConnected !== connected || nextName !== name) {
@@ -202,6 +209,14 @@ export function createInput(win = globalThis) {
     return dir
   }
 
+  // 스틱을 위로 확실히 민 순간 한 번만 참
+  function stickHop(key, x, y) {
+    if (y > -HOP_REARM) pushed.set(key, false)
+    if (y > -HOP || pushed.get(key)) return false
+    pushed.set(key, true)
+    return -y >= Math.abs(x) + HOP_LEAD - 1e-9
+  }
+
   let keyAim = 0 // Q를 누르고 있는 동안 ←→로 고른 쪽. 화살표를 떼도 Q를 뗄 때까지 남는다
   const hasKey = codes => codes.some(c => held.has(c))
   const hasEdge = codes => codes.some(c => keyEdges.has(c))
@@ -210,7 +225,7 @@ export function createInput(win = globalThis) {
     const pads = poll()
     let left = false, right = false, jump = false, down = false, up = false
     let crouch = false, dash = false, pause = false
-    let aim = false
+    let aim = false, ropeHold = false
     const tap = {}
     let aimX = 0, aimY = 0
     let neutral = true
@@ -221,25 +236,31 @@ export function createInput(win = globalThis) {
       const dy = stickWalk('y' + idx, c.stickY)
       if (Math.abs(c.stick) > THRESHOLD || Math.abs(c.stickY) > THRESHOLD || c.anyButton || c.anyDpad) neutral = false
       // 누르고 있으면 한 번만: 지난번에 눌려 있지 않았을 때만 새 누름이다.
+      const fresh = !edges.has(idx) // 처음 읽을 때 이미 위로 밀고 있던 것은 뛰기가 아니다
       const was = edges.get(idx) || {}
       edges.set(idx, c)
+      if (fresh) pushed.set(idx, true)
+      const hop = stickHop(idx, c.stick, c.stickY) || c.dpad.up && !fresh && !was.dpad.up
       if (!padArmed) continue
       left = left || dir < 0 || c.dpad.left
       right = right || dir > 0 || c.dpad.right
-      up = up || dy < 0
+      up = up || dy < 0 || c.dpad.up
       down = down || dy > 0 || c.dpad.down
-      jump = jump || (!jumpConsumed && (c.cross || c.dpad.up))
+      jump = jump || (!jumpConsumed && c.cross)
       crouch = crouch || c.circle
       dash = dash || c.square
       pause = pause || c.options
       aim = aim || c.aim
+      ropeHold = ropeHold || c.rope
+      if (hop) tap.hop = true
       for (const k of TAPS) if (c[k] && !was[k]) tap[k] = true
       if (aimX === 0 && Math.abs(c.aimX) >= AIM) aimX = c.aimX
       if (aimY === 0 && Math.abs(c.aimY) >= AIM) aimY = c.aimY
     }
     if (!padArmed && neutral) padArmed = true
-    const keyTap = { greet: GREET, rope: ROPE, roll: ROLL, throw: THROW, size: SIZE, runLock: ['runLock'] }
+    const keyTap = { greet: GREET, rope: ROPE, roll: ROLL, throw: THROW, size: SIZE, runLock: ['runLock'], hop: UP }
     for (const k of TAPS) tap[k] = !!tap[k] || hasEdge(keyTap[k])
+    dash = dash || hasEdge(DASH) // 아주 짧게 눌러도 튀어 나간다
     keyEdges.clear()
     let keyLeft = hasKey(LEFT), keyRight = hasKey(RIGHT)
     if (!hasKey(AIMING)) keyAim = 0
@@ -254,6 +275,7 @@ export function createInput(win = globalThis) {
       dash: hasKey(DASH) || dash,
       crouch: hasKey(CROUCH) || crouch,
       aim: hasKey(AIMING) || aim,
+      ropeHold: hasKey(ROPE) || ropeHold,
       ...tap,
       pause: hasKey(PAUSE) || pause,
       aimX,
@@ -269,10 +291,12 @@ export function createInput(win = globalThis) {
     const cur = pressedState(pads)
     for (const k of Object.keys(out)) out[k] = cur[k] && !prev[k]
     prev = cur
-    // X로 놀이를 시작해도 그 X가 곧바로 뛰기로 이어지지 않게 한다.
-    if (out.confirm) jumpConsumed = true
     return out
   }
+
+  // 메뉴가 방금 누른 X를 실제로 썼다고 알린다. 그 X는 뗄 때까지 뛰기가 아니다.
+  // pressed()는 놀이 중에도 매 장면 불리므로 거기서 저절로 켜면 놀이의 X가 모두 먹힌다.
+  function used() { jumpConsumed = true }
 
   // 지금 눌린 단추 이름. 조작 보기 그림을 밝히는 데 쓴다.
   function buttons() {
@@ -320,9 +344,10 @@ export function createInput(win = globalThis) {
     keyEdges.clear()
     latch.clear()
     latchY.clear()
+    pushed.clear()
     edges.clear()
     watchers.clear()
   }
 
-  return { read, pad, onPad, pressed, buttons, rumble, dispose }
+  return { read, pad, onPad, pressed, used, buttons, rumble, dispose }
 }

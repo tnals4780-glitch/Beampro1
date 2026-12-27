@@ -1,5 +1,5 @@
-export const info = { id: 'lights', name: '방에 불 켜기', line: '꺼진 전등을 모두 켜요.', keys: { r2: '줄 걸기, 한 번 더 누르면 올라가기', r1: '빛을 던져 전등 켜기' } }
-const CLIMB = '전등 아래에서 R2 / E로 줄을 걸고, 한 번 더 누르면 올라가요'
+export const info = { id: 'lights', name: '방에 불 켜기', line: '꺼진 전등을 모두 켜요.', keys: { r2: '줄 쏘기, 꾹 누르면 올라가기', r1: '빛을 던져 전등 켜기' } }
+const CLIMB = '전등 아래에서 R2 / E로 줄을 쏘고, 꾹 누르고 있으면 올라가요'
 export const LIGHT_HEIGHT = 0.09
 const SPARK_REACH = 0.06 // 던진 빛이 전등에 이만큼 가까우면 닿은 것으로 본다(화면 높이 단위)
 
@@ -77,10 +77,11 @@ export function create({ game, objects, seed, options } = {}) {
     const lit = (1 - state.remaining / lights.length) * 0.6 + (state.won ? 0.4 : 0)
     glow += (lit - glow) * Math.min(1, time * 1.6)
     if (state.won) { since += time; return }
-    started ||= !!(input.left || input.right || input.jump || input.down || input.rope || input.roll || input.throw)
+    started ||= !!(input.left || input.right || input.jump || input.hop || input.down || input.rope || input.roll || input.throw)
     if (started) state.seconds += time
-    if (input.jump && !prevJump && stood) misses++
-    prevJump = !!input.jump
+    const jump = !!(input.jump || input.hop)
+    if (jump && !prevJump && stood) misses++
+    prevJump = jump
     stood = game.state.onGround
     // 느린 PC에서도 한 장 사이에 전등을 지나치지 않게 지난 자리부터 훑는다.
     const now = game.body(), n = Math.max(1, Math.ceil(time * 60)), aspect = game.state.aspect
@@ -97,6 +98,9 @@ export function create({ game, objects, seed, options } = {}) {
     if (left < state.remaining) misses = 0
     state.remaining = left
     state.won = !state.remaining
+    // 높은 전등 바로 아래에서는 줄이 곧장 위로 간다
+    const above = lights.find(l => !l.on && l.y < now.y && l.x > now.x && l.x < now.x + now.w)
+    game.state.ropeTo = above ? { x1: now.x, x2: now.x + now.w } : null
   }
 
   // 뒤에는 어둠과 전등을 그린다. 켤수록 밝아지고 다 켜면 전등에서 빛이 번진다.
@@ -122,11 +126,12 @@ export function create({ game, objects, seed, options } = {}) {
   const needRope = () => lights.every(l => l.on || !game.canReach(l)) || misses >= 3 && lights.some(l => !l.on && l.y < 0.7)
 
   return {
-    state, update, draw, onEvent() {}, dispose() {},
+    state, update, draw, onEvent() {}, dispose() { game.state.ropeTo = null },
     hud: () => ({
       text: state.won ? '전등을 다 켰어요' : needRope() ? CLIMB : `전등 ${state.remaining}개를 켜세요`,
       count: `${lights.length - state.remaining}/${lights.length}`,
-      time: state.seconds
+      time: state.seconds,
+      say: state.won ? '' : needRope() ? CLIMB : `전등 ${lights.length}개를 모두 켜세요` // 벽에 잠깐 띄울 말
     }),
     done() {
       if (!state.won) return null

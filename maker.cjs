@@ -1,5 +1,5 @@
 ﻿const fs=require('node:fs'), path=require('node:path')
-const poses=['stand','walk','jump','fall','wobble','dash','rope','climb','hang','glide','crouch','greet','roll','throw']
+const poses=['stand','walk','jump','fall','wobble','dash','rope','climb','hang','glide','crouch','greet','roll','throw','flip','burst','slam','kick']
 const root=path.join(__dirname,'web','characters')
 const invalid=message=>{throw new Error(message)}
 function local(dir,file,max){

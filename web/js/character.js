@@ -1,10 +1,13 @@
 const POSE_LABELS = {
   jump: '뛰기', fall: '떨어지기', wobble: '버티기',
   dash: '달리기', rope: '줄 쏘기', climb: '오르기', hang: '매달리기', glide: '날개', crouch: '웅크리기', greet: '인사',
-  roll: '구르기', throw: '빛 던지기'
+  roll: '구르기', throw: '빛 던지기',
+  flip: '공중제비', burst: '치고 나가기', slam: '내려찍기', kick: '벽 차기'
 }
 // 그림 한 장으로 그리는 동작과, 그림이 없을 때 코드가 몸을 움직여 흉내 내는 동작(같은 차례)
 const SINGLE_POSES = Object.keys(POSE_LABELS)
+// 새 동작의 그림이 없으면 닮은 동작의 그림을 빌린다. 그래도 없으면 서기 그림이다.
+const BORROW = { flip: 'roll', burst: 'dash', slam: 'fall', kick: 'jump' }
 const HAND_DEFAULT = [0.8, 0.45] // 손 자리: 그림 안 가로·세로 비율 (줄이 여기서 나온다)
 const BACK_DEFAULT = [0.5, 0.35] // 등 자리: 날개가 여기서 자란다
 const ROPE_COLOR_DEFAULT = '#f1dfbd'
@@ -180,6 +183,35 @@ export function paintRope(ctx, x1, y1, x2, y2, taut, color, width = 2.5) {
   ctx.stroke()
 }
 
+// 날아가는 줄: 굽이가 손에서 끝으로 달리고 줄 끝에는 종이 매듭이 있다. 빗나가면 처진다.
+export function paintShot(ctx, x1, y1, shot, x2, y2, color, viewH) {
+  const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1, nx = -dy / len, ny = dx / len
+  const amp = Math.min(viewH * 0.022, len * 0.16) * (shot.stuck ? 0.25 : 1 - 0.8 * shot.sag), droop = len * 0.35 * shot.sag
+  ctx.strokeStyle = color
+  ctx.lineWidth = Math.max(3, viewH * 0.0055)
+  ctx.lineCap = ctx.lineJoin = 'round'
+  ctx.beginPath()
+  ctx.moveTo(x1, y1)
+  const n = 24
+  for (let i = 1; i <= n; i++) {
+    const t = i / n, bend = amp * Math.sin(Math.PI * t) * Math.sin(Math.PI * (3.2 * t - shot.t * 26))
+    ctx.lineTo(x1 + dx * t + nx * bend, y1 + dy * t + ny * bend + droop * Math.sin(Math.PI * t))
+  }
+  ctx.stroke()
+  paintKnot(ctx, x2, y2, Math.atan2(dy, dx), viewH, color, shot.stuck ? 1 : 0)
+}
+
+// 줄 끝의 접은 종이. 박히면 납작하게 펴진다.
+function paintKnot(ctx, x, y, angle, viewH, color, flat) {
+  const r = viewH * 0.0105, w = flat ? r * 1.5 : r, h = flat ? r * 0.55 : r * 0.9
+  const a = flat ? 0 : angle, cs = Math.cos(a), sn = Math.sin(a)
+  ctx.fillStyle = color
+  ctx.beginPath()
+  ;[[w, 0], [0, h], [-w, 0], [0, -h]].forEach(([u, v], i) => ctx[i ? 'lineTo' : 'moveTo'](x + cs * u - sn * v, y + sn * u + cs * v))
+  ctx.closePath()
+  ctx.fill()
+}
+
 function makeCharacter(v, images) {
   const poses = { stand: [images.stand], walk: images.walk }
   for (const key of SINGLE_POSES) poses[key] = images[key] ? [images[key]] : []
@@ -194,7 +226,7 @@ function makeCharacter(v, images) {
   function settle(viewW, viewH, s) {
     const pose = poses[s.pose] ? s.pose : 'stand'
     const own = poses[pose]
-    const list = own.length ? own : poses.stand
+    const list = own.length ? own : poses[BORROW[pose]]?.length ? poses[BORROW[pose]] : poses.stand
     const image = list.length > 1 ? list[Math.abs(Math.floor(s.phase || 0)) % list.length] : list[0]
     let facing = (s.facing ?? 1) < 0 ? -1 : 1
     const time = s.time || 0
@@ -237,14 +269,23 @@ function makeCharacter(v, images) {
         sx = 1.14
         sy = 0.72
       } else if (pose === 'greet') {
-        sway = 0.16 * Math.sin(time * 10)
-        sy = 1.02
+        sway = 0.26 * Math.sin(time * 10)
       } else if (pose === 'roll') {
         sx = sy = 0.8
         spin = facing * Math.PI * 2 * (s.turn || 0)
       } else if (pose === 'throw') {
         tilt += 0.16 * facing
         sx = 1.05
+      } else if (pose === 'burst') {
+        tilt += 0.3 * facing
+        sx = 1.14
+        sy = 0.88
+      } else if (pose === 'kick') {
+        tilt -= 0.3 * facing
+        sx = 1.08
+        sy = 0.92
+      } else if (pose === 'flip') {
+        sx = sy = 0.92
       } else if (pose === 'sit') {
         sx = 1.08
         sy = 0.82
@@ -252,6 +293,16 @@ function makeCharacter(v, images) {
         if (Math.sin(time * 0.9) < -0.5) facing = -facing // 이따금 뒤를 돌아본다
       }
     }
+    if (pose === 'flip') spin = facing * Math.PI * 2 * (s.turn || 0) // 그림이 있어도 몸은 돈다
+    if (pose === 'greet') { // 멀리서도 보이게 몸을 키우고 폴짝거린다
+      sx *= 1.2
+      sy *= 1.2 + 0.1 * Math.abs(Math.sin(time * 10))
+    }
+    // 쏘고 뛰고 내리는 순간의 기울임과 늘어남. 몸 넓이는 지킨다.
+    tilt += s.lean || 0
+    const stretch = s.stretch || 1
+    sy *= stretch
+    sx /= Math.sqrt(stretch)
     const viewHeight = v.height * viewH * (s.size || 1)
     const scale = viewHeight / image.height
     const dw = image.width * scale
@@ -268,7 +319,8 @@ function makeCharacter(v, images) {
     const { pose, own, image, facing, time, tilt, sx, sy, sway, spin, scale, dw, dh, px, py, where } = settle(viewW, viewH, s)
     if (pose === 'glide' && !own.length) {
       const [bx, by] = where(back[0], back[1])
-      paintWings(ctx, bx, by, dh * 0.5, time, wingColor, WING_FOLD)
+      // 몸 뒤에 그리므로 넓은 그림에서는 몸 밖으로 나올 만큼 크게 편다
+      paintWings(ctx, bx, by, Math.max(dh * 0.5, Math.min(dh, dw * sx * 0.5 + dh * 0.3)), time, wingColor, WING_FOLD)
     }
     ctx.save()
     ctx.translate(px, py)
@@ -291,14 +343,46 @@ function makeCharacter(v, images) {
     const rope = s.rope
     if (rope && Number.isFinite(rope.x) && Number.isFinite(rope.y)) {
       const [hx, hy] = where(hand[0], hand[1])
-      paintRope(ctx, hx, hy, rope.x * viewW, rope.y * viewH, !!rope.taut, rope.color || ropeColor, Math.max(2.5, viewH * 0.005))
+      const color = rope.color || ropeColor, width = Math.max(2.5, viewH * 0.005), ax = rope.x * viewW, ay = rope.y * viewH
+      if (rope.age < 0.16) {
+        // 막 펴진 줄이 잠깐 떤다
+        const k = 1 - rope.age / 0.16, dx = ax - hx, dy = ay - hy, len = Math.hypot(dx, dy) || 1, amp = viewH * 0.009 * k * Math.sin(rope.age * 150)
+        ctx.strokeStyle = color
+        ctx.lineWidth = width
+        ctx.lineCap = 'round'
+        ctx.beginPath()
+        ctx.moveTo(hx, hy)
+        for (let i = 1; i <= 12; i++) { const t = i / 12, b = amp * Math.sin(Math.PI * t); ctx.lineTo(hx + dx * t - dy / len * b, hy + dy * t + dx / len * b) }
+        ctx.stroke()
+      } else paintRope(ctx, hx, hy, ax, ay, !!rope.taut, color, width)
+      let from = rope
+      for (const b of rope.bends ? [...rope.bends].reverse() : []) { paintRope(ctx, from.x * viewW, from.y * viewH, b.x * viewW, b.y * viewH, true, color, width); from = b }
+      if (rope.mode) paintKnot(ctx, from.x * viewW, from.y * viewH, 0, viewH, color, 1)
     }
-    // 겨누기: 줄이 걸릴 자리의 점
+    if (s.shot) {
+      const [hx, hy] = where(hand[0], hand[1])
+      paintShot(ctx, hx, hy, s.shot, s.shot.x * viewW, s.shot.y * viewH, ropeColor, viewH)
+    }
+    // 겨누기: 손에서 걸릴 자리까지 흐린 점선과 점. 걸릴 데가 없으면 점선만 짧게 나간다.
     if (s.aim) {
+      const [hx, hy] = where(hand[0], hand[1]), r = viewH * 0.012
+      const x = Math.min(viewW - r, Math.max(r, s.aim.x * viewW)), y = Math.max(r, s.aim.y * viewH)
+      const n = Math.max(1, Math.floor(Math.hypot(x - hx, y - hy) / (viewH * 0.026)))
+      ctx.save()
       ctx.fillStyle = ropeColor
-      ctx.beginPath()
-      ctx.arc(s.aim.x * viewW, s.aim.y * viewH, viewH * 0.012, 0, Math.PI * 2)
-      ctx.fill()
+      ctx.globalAlpha *= s.aim.miss ? 0.4 : 0.6
+      for (let i = 1; i < n; i++) {
+        ctx.beginPath()
+        ctx.arc(hx + (x - hx) * i / n, hy + (y - hy) * i / n, viewH * 0.0042, 0, Math.PI * 2)
+        ctx.fill()
+      }
+      ctx.restore()
+      if (!s.aim.miss) {
+        ctx.fillStyle = ropeColor
+        ctx.beginPath()
+        ctx.arc(x, y, r, 0, Math.PI * 2)
+        ctx.fill()
+      }
     }
   }
   return { name: v.name, height: v.height, foot: [fx, fy], hand: [hand[0], hand[1]], back: [back[0], back[1]], ropeColor, wingColor, poses, draw, handAt }
@@ -401,6 +485,12 @@ const MORI_POSE = {
   },
   roll: { legL: [-0.5, 14], legR: [0.5, 14], stretch: [0.92, 0.8], spin: true },
   throw: { legL: [0.45, 0], legR: [-0.5, 0], stretch: [1.04, 0.98], turn: 0.14 },
+  // 공중제비: 다리를 감는다(도는 것은 settle이 한다). 치고 나가기: 두 다리를 뒤로 뻗는다.
+  // 내려찍기: 두 발을 모아 아래로. 벽 차기: 두 발로 벽을 민다.
+  flip: { legL: [-0.6, 12], legR: [0.5, 12], stretch: [0.98, 0.92] },
+  burst: { legL: [1.0, 2], legR: [0.6, 2], stretch: [1.1, 0.92], turn: 0.3 },
+  slam: { legL: [-0.2, 0], legR: [0.2, 0], stretch: [0.98, 1] },
+  kick: { legL: [1.25, 0], legR: [0.95, 0], stretch: [1.04, 0.96], turn: -0.22 },
   // 앉기: 두 다리를 앞으로 뻗고 앉아 눈을 이리저리 굴린다
   sit: { legL: [-1.45, 0], legR: [-1.45, 0], drop: 18, legAt: [17, -7], look: t => 5 * Math.sin(t * 1.1) }
 }

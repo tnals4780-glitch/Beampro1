@@ -5,7 +5,7 @@ export const info = {
   id: 'puzzle',
   name: '흩어진 사진 맞추기',
   line: '액자에서 흩어진 조각을 주워 다시 맞춰요',
-  keys: { triangle: '조각 줍기, 액자에 끼우기', l1: '든 조각 돌리기', r2: '줄 걸기, 조각을 들면 액자로' }
+  keys: { triangle: '조각 줍기, 액자에 끼우기', l1: '든 조각 돌리기', r2: '줄 쏘기, 조각을 들면 액자로' }
 }
 
 const VALID_COUNTS = [4, 6, 9]
@@ -508,7 +508,8 @@ export function create({ game, objects = [], photo = null, seed = 1, options = {
   const own = (Array.isArray(objects) ? objects : []).find(o => o?.kind === 'frame')?.pts
   const top = !frame.synthetic && own ? (game?.platforms || []).findIndex(l => [own[0], own[1]].every(([x, y]) => [[l.x1, l.y1], [l.x2, l.y2]].some(p => Math.hypot(p[0] - x, p[1] - y) < 1e-6))) : -1
   const ropeTo = top >= 0 ? { plat: top } : { x1: frame.x, x2: frame.x + frame.w }
-  const aimRope = on => { if (game?.state) game.state.ropeTo = on ? ropeTo : null }
+  // 조각을 든 동안에는 L1이 조각만 돌린다. 몸은 구르지 않는다.
+  const aimRope = on => { if (game?.state) { game.state.ropeTo = on ? ropeTo : null; game.state.busyHands = on } }
 
   const pieceSize = Math.max(pw * aspect, ph)
   const pickDist = Math.max(0.115, pieceSize * 0.92)
@@ -547,8 +548,10 @@ export function create({ game, objects = [], photo = null, seed = 1, options = {
     return { slot: best, dist: bestD }
   }
 
-  function showHint(text, sec = 2.0) {
+  let wrong = false // 지금 안내가 잘못 끼웠다는 말인지
+  function showHint(text, sec = 2.0, bad = false) {
     hint = text
+    wrong = bad
     hintTimer = sec
   }
 
@@ -576,7 +579,7 @@ export function create({ game, objects = [], photo = null, seed = 1, options = {
 
     if (held.rot !== 0) {
       bounce = BOUNCE_TIME
-      showHint('방향이 안 맞아요. L1(C)로 돌려 보세요', 2.0)
+      showHint('방향이 안 맞아요. L1(C)로 돌려 보세요', 2.0, true)
       return
     }
 
@@ -586,7 +589,7 @@ export function create({ game, objects = [], photo = null, seed = 1, options = {
     const slotTol = Math.min(pw * aspect, ph) * 0.65
     if (closest.id !== held.id && dMatch > slotTol) {
       bounce = BOUNCE_TIME
-      showHint('이 칸이 아니에요. 빛나는 칸으로 가세요', 2.0)
+      showHint('이 칸이 아니에요. 빛나는 칸으로 가세요', 2.0, true)
       return
     }
 
@@ -634,6 +637,13 @@ export function create({ game, objects = [], photo = null, seed = 1, options = {
       let diff = ((target - p.dispRot + Math.PI) % (Math.PI * 2)) - Math.PI
       if (diff < -Math.PI) diff += Math.PI * 2
       p.dispRot += diff * Math.min(1, step * 16)
+    }
+
+    // 머리 위에 조각이 있으면 줄이 곧장 위로 간다
+    if (carryingId === null && game?.state) {
+      const b = getBody()
+      const above = pieces.some(p => !p.placed && p.y < b.y && Math.abs(p.x - b.x - b.w / 2) < b.w / 2)
+      game.state.ropeTo = above ? { x1: b.x, x2: b.x + b.w } : null
     }
 
     const greetDown = !!(input?.greet)
@@ -797,7 +807,16 @@ export function create({ game, objects = [], photo = null, seed = 1, options = {
     }
   }
 
-  function hud() {
+  // 벽에 잠깐 띄울 말. 할 일이 바뀔 때만 달라진다.
+  function wallText(placed) {
+    if (won) return {}
+    if (hint && wrong) return { say: hint, now: true }
+    if (carryingId !== null) return { say: carriedPiece().rot === 0 ? '빛나는 칸에 세모(F)로 끼우세요' : 'L1(C)로 조각을 바로 돌리세요' }
+    return { say: placed ? `남은 조각 ${count - placed}개` : '흩어진 조각을 세모(F)로 주워 오세요' }
+  }
+
+  const hud = () => ({ ...task(), ...wallText(pieces.filter(p => p.placed).length) })
+  function task() {
     const placed = pieces.filter(p => p.placed).length
     if (won) return { text: '사진을 다 맞췄어요', count: `${placed}/${count}` }
     if (hint) return { text: hint, count: `${placed}/${count}` }

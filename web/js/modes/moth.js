@@ -6,7 +6,11 @@ const waves=[
   ['zig','hide','small','hide','zig','small','zig','hide','small','zig']
 ]
 
+const TIRED=28 // 이만큼(초) 지나면 지쳐서 내려앉는다
+const LIGHTS=3 // 벽과 바닥에 함께 붙여 둘 수 있는 빛
+
 export function create({game,objects=[],seed=1}){
+  game.state.sparkMax=LIGHTS
   let rng=seed>>>0
   const random=()=>((rng=(Math.imul(rng,1664525)+1013904223)>>>0)/4294967296)
   const homes=objects.filter(o=>o.kind!=='wall'&&o.pts?.length>=2).map(({pts:p})=>({
@@ -14,7 +18,9 @@ export function create({game,objects=[],seed=1}){
   }))
   const moths=[],paper=[]
   let wave=0,index=0,time=0,next=0,dark=.08,glow=0,last=-20,finished=false,disposed=false
-  let line=null,prevJump=false
+  let left=waves.flat().length+1 // 큰 나방까지 남은 수
+  let line=null,prevJump=false,hit=null
+  const target={point:{x:0,y:0}} // 지금 줄로 낚을 수 있는 나방. 줄이 날아가는 동안에도 따라간다
   function spawn(kind){
     let home=homes[Math.floor(random()*homes.length)]||{x:.14+random()*.72,y:.38+random()*.32}
     // 숨는 나방끼리 같은 자리에 숨지 않는다
@@ -27,6 +33,7 @@ export function create({game,objects=[],seed=1}){
   }
   function catchOne(a){
     a.fold=.001
+    left--
     a.hooked=false
     glow=Math.min(1,glow+(time-last<10?.42:.18))
     last=time
@@ -40,8 +47,10 @@ export function create({game,objects=[],seed=1}){
     const aspect=game.state.aspect||16/9,b=game.body(),[hx,hy]=game.hand()
     const bx=b.x+b.w/2,by=b.y+b.h/2
     const dist=(a,x,y)=>Math.hypot((a.x-x)*aspect,a.y-y)
-    const rope=game.rope(),jump=input.jump&&!prevJump
-    prevJump=!!input.jump
+    const rope=game.rope(),press=!!(input.jump||input.hop),jump=press&&!prevJump
+    prevJump=press
+    // 매달린 채로는 몸의 줄 대신 따로 낚는다
+    const handy=input.rope&&game.state.rope&&!game.state.shot
     if(time>=next){
       if(index<waves[wave].length){
         spawn(waves[wave][index++])
@@ -52,11 +61,11 @@ export function create({game,objects=[],seed=1}){
         else{finished=true;return}
       }
     }
-    let hook=null,best=Infinity,landing
+    let hook=null,best=Infinity,landing,near=Infinity,aimed=false
     // 지친 나방은 내 곁에 한 마리씩 떨어져 앉는다. 안내가 가리키는 가장 오래된 나방이 가장 가까이 앉고, 화면 끝에서는 안쪽 빈자리로 간다.
     const seats=new Map(),mid=clamp(bx,.06,.94)
     let n=0
-    for(const a of moths)if(!a.fold&&a.age+dt>=30){
+    for(const a of moths)if(!a.fold&&a.age+dt>=TIRED){
       let x
       do{x=mid+(n%2?1:-1)*Math.ceil(n/2)*.13/aspect;n++}while(n<40&&(x<.06||x>.94))
       seats.set(a,clamp(x,.06,.94))
@@ -74,7 +83,7 @@ export function create({game,objects=[],seed=1}){
         continue
       }
       a.age+=dt
-      const tired=a.age>=30,t=a.age+a.phase
+      const tired=a.age>=TIRED,t=a.age+a.phase
       a.stun=Math.max(0,a.stun-dt)
       a.hidden=a.kind==='hide'&&!tired&&a.age%6<2.1
       let tx=a.home.x+.21*Math.sin(t*.86)/aspect,ty=a.home.y+.14*Math.cos(t)
@@ -137,17 +146,26 @@ export function create({game,objects=[],seed=1}){
       }
       if(a.kind!=='hide'&&!a.stun)continue
       const d=dist(a,hx,hy)
-      const score=rope&&dist(a,rope.x,rope.y)<a.r+.055?0:d
-      if(score<best&&(score===0||input.rope&&(d<.8||tired||Math.abs(a.x-hx)*aspect<.18))){
+      const score=[rope,hit].some(r=>r&&dist(a,r.x,r.y)<a.r+.055)?0:d,open=d<.8||tired||Math.abs(a.x-hx)*aspect<.18
+      if(open&&d<near){near=d;aimed=true;target.point.x=a.x;target.point.y=a.y}
+      if(score<best&&(score===0||handy&&open)){
         best=score;hook=a
       }
     }
     if(hook){
       if(hook.kind==='queen')hook.hooked=true
-      else{line={x:hook.x,y:hook.y,ttl:.22};catchOne(hook)}
+      else{if(handy)line={x:hook.x,y:hook.y,ttl:.22};catchOne(hook)}
+      aimed=false
     }
+    hit=null
+    game.state.ropeTo=aimed?target:null
   }
+  // text는 노트북에, say는 벽에 잠깐 띄운다. say는 숨었다 나왔다 할 때마다 바뀌지 않게 한다.
   function hud(){
+    const h=task(),a=moths.find(a=>!a.fold)
+    return {...h,count:left,say:!a||finished?'':a.kind==='hide'&&!a.hooked?'R2 / E로 줄을 걸어 잡으세요':h.text,now:!!a?.hooked}
+  }
+  function task(){
     const a=moths.find(a=>!a.fold)
     if(!a)return {text:finished?'방이 환해졌어요':'다음 나방을 찾아보세요'}
     if(a.hooked)return {text:'X / 스페이스로 매달려 끌어내리세요'}
@@ -172,11 +190,15 @@ export function create({game,objects=[],seed=1}){
         }
         if(a!==line)drawPaper(ctx,a,w,h,a.fold,time)
       }
+      if(!finished){
+        ctx.font=Math.round(h*.042)+'px "Gowun Dodum"';ctx.textAlign='right'
+        ctx.fillStyle='rgba(246,221,176,.85)';ctx.fillText(`남은 나방 ${left}마리`,w*.975,h*.062)
+      }
     }
     ctx.restore()
   }
-  return {update,draw,hud,moths,onEvent(){},done:()=>finished?{title:'방이 환해졌어요',line:'종이 나방이 모두 잠들었어요.'}:null,
-    dispose(){disposed=true;moths.length=paper.length=0}}
+  return {update,draw,hud,moths,onEvent(e){if(e.type==='rope')hit=e},done:()=>finished?{title:'방이 환해졌어요',line:'종이 나방이 모두 잠들었어요.'}:null,
+    dispose(){disposed=true;game.state.ropeTo=game.state.sparkMax=null;moths.length=paper.length=0}}
 }
 
 const paperColors={
